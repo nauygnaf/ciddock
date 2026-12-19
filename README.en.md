@@ -1,62 +1,58 @@
-<div align="center">
-
 # CidDock
 
-**A fast, secure IPFS gateway downloader for Windows — your gateway token never leaks**
+Windows IPFS gateway downloader (.NET 8 + WebView2) with a Chrome / Edge (MV3) browser extension.
 
-Windows desktop downloader + Chrome / Edge one-click capture extension
-
-[![Release](https://img.shields.io/github/v/release/nauygnaf/ciddock?style=flat-square&color=002FA7)](https://github.com/nauygnaf/ciddock/releases/latest)
+[![Release](https://img.shields.io/github/v/release/nauygnaf/ciddock?style=flat-square)](https://github.com/nauygnaf/ciddock/releases/latest)
 [![CI](https://img.shields.io/github/actions/workflow/status/nauygnaf/ciddock/ci.yml?style=flat-square&label=CI)](https://github.com/nauygnaf/ciddock/actions/workflows/ci.yml)
-[![Platform](https://img.shields.io/badge/Windows-10%2F11%20x64-0078D4?style=flat-square)](https://github.com/nauygnaf/ciddock/releases)
-[![Browser](https://img.shields.io/badge/Extension-Chrome%20%7C%20Edge%20(MV3)-10B981?style=flat-square)](https://github.com/nauygnaf/ciddock/releases)
-[![License](https://img.shields.io/badge/License-MIT-64748B?style=flat-square)](LICENSE)
+[![License](https://img.shields.io/github/license/nauygnaf/ciddock?style=flat-square)](LICENSE)
 
 [简体中文](README.md) | English
 
-</div>
-
 ---
 
-## What is it?
+### Background
 
-Many resources are shared as a bare IPFS **CID** (`Qm...` / `bafy...`). Public gateways are often slow or fail on large files, and putting a private gateway token (e.g. Pinata) in the URL leaks it into browser history and logs.
+When you only have bare IPFS CIDs (`Qm...` / `bafy...`) or directory CIDs, running a full local Kubo daemon is often unnecessary, while plain browser downloads fail to resume large files or fetch directories. Passing private gateway tokens (e.g., Pinata) as URL query parameters also leaves credentials in browser history and logs.
 
-**CidDock** lets you paste CIDs and download them through *your own* gateway with **multi-connection segmented downloads, resume support and full-folder downloads**, authenticating via HTTP headers so the token **never appears in URLs or download history**.
+CidDock downloads files and directories through public or private IPFS gateways with segmented resume support and header-based authentication.
 
 <p align="center">
-  <img src="docs/images/desktop-preview-en.png" width="68%" alt="CidDock Desktop: Multi-connection download queue and live throughput sparkline" />
+  <img src="docs/images/desktop-preview-en.png" width="68%" alt="CidDock Desktop" />
   &nbsp;
-  <img src="docs/images/extension-popup-en.png" width="27%" alt="CidDock Extension: One-click page CID capture" />
+  <img src="docs/images/extension-popup-en.png" width="27%" alt="CidDock Extension" />
 </p>
 
 ## Features
 
-- **Out-of-the-box public gateways + auto-benchmark** — comes ready with built-in public IPFS gateways (`dweb.link`, `ipfs.io`, `w3s.link`, `4everland.io`) and one-click parallel latency benchmarking to pick the fastest node; also supports private gateways (Pinata, Filebase, self-hosted Kubo).
-- **8-way segmented downloads + crash-safe resume** — flushes data to disk before persisting `.part.json` checkpoints, with adaptive HTTP 429 concurrency backoff.
-- **UnixFS directory download** — recursively expands single or batch-pasted folder CIDs and preserves the directory tree.
-- **CIDv1 `raw` block verification** — streaming SHA-256 / identity integrity check before atomic commit (full CARv1 DAG verification roadmap in `docs/RFC-TRUSTLESS-V1.md`).
-- **Zero-leak header auth** — desktop uses Windows DPAPI + same-origin redirect guards; MV3 extension uses host-scoped `declarativeNetRequest` session rules so tokens never leak on cross-origin 3xx redirects.
-- **Bilingual EN / ZH UI, magic-byte sniffing, global rate limit, IPNS resolution, and scrubbed diagnostics export.**
+- **Gateways**: includes built-in public gateways (`ipfs.io`, `dweb.link`, `w3s.link`, `4everland.io`) with parallel latency testing, and supports private gateways such as Pinata, Filebase, or self-hosted Kubo.
+- **Segmented downloads & resume**: up to 8 HTTP Range connections per file (capped at 2 by default on public gateways to reduce HTTP 429s), `.part` resume checkpoints with periodic disk flushing, adaptive 429 concurrency backoff, global rate limiting, and system tray mode.
+- **Directories & paths**: recursive UnixFS directory downloads preserving folder structure, multi-line batch input, `/ipns/` resolution, and magic-byte extension detection for unnamed files.
+- **Auth & credential handling**: sends tokens via HTTP headers instead of URL query strings, blocks cross-origin redirects in private gateway mode, and scrubs tokens from logs and diagnostics. Desktop stores tokens with Windows DPAPI (CurrentUser); the extension uses browser storage isolation by default with an optional passphrase vault (PBKDF2-SHA256 600,000 iterations + AES-256-GCM). See [SECURITY.md](SECURITY.md) for the threat model and boundaries.
+- **Browser extension (MV3)**: no persistent content scripts; scans the active tab for CIDs and filenames on click, then downloads directly or copies targets to the desktop app.
+- **UI**: English / Chinese toggle and 4 themes.
+
+### Current limitations
+
+- CidDock is currently a gateway client, not a full trustless P2P node. Streaming SHA-256 verification before commit is implemented for single-block CIDv1 `raw` (`0x55`) files; full IPIP-402 CARv1 DAG verification and local IPNS signature verification are tracked in [docs/RFC-TRUSTLESS-V1.md](docs/RFC-TRUSTLESS-V1.md).
+- Release binaries are currently unsigned (no commercial Authenticode certificate), so Windows SmartScreen may warn on first launch.
 
 ## Install
 
-From [Releases](https://github.com/nauygnaf/ciddock/releases/latest):
+Download from [Releases](https://github.com/nauygnaf/ciddock/releases/latest) (Windows 10 1809+ / Windows 11 x64):
 
 | File | Description |
 |---|---|
-| `CidDock-Setup-x.x.x-win-x64-fd.exe` | Lightweight installer (~20 MB, requires .NET 8 Desktop Runtime — recommended if already installed) |
-| `CidDock-Setup-x.x.x-win-x64.exe` | Full self-contained installer (bundled runtime, zero prerequisites) |
-| `CidDock.exe` | Portable single-file executable |
-| `CidDock-Extension.zip` | Browser extension — unzip, open `chrome://extensions` / `edge://extensions`, enable *Developer mode*, *Load unpacked* |
-| `SHA256SUMS.txt` | Checksums |
+| `CidDock-Setup-x.x.x-win-x64-fd.exe` | Lightweight installer (~6 MB, requires .NET 8 Desktop Runtime; wizard prompts if missing) |
+| `CidDock-Setup-x.x.x-win-x64.exe` | Self-contained installer (~69 MB, runtime bundled) |
+| `CidDock.exe` | Portable single-file executable (~75 MB) |
+| `CidDock-Extension.zip` | Browser extension — unzip, open `chrome://extensions` or `edge://extensions`, enable *Developer mode*, and *Load unpacked* |
+| `SHA256SUMS.txt` | SHA-256 checksums |
 
-Requires Windows 10 1809+ / Windows 11 (x64) and the WebView2 Runtime (preinstalled on Windows 11).
+> Requires WebView2 Runtime (preinstalled on Windows 11). If SmartScreen prompts on an unsigned binary, verify `SHA256SUMS.txt` first or build from source.
 
-## Quick start
+## Usage
 
-1. Open **Gateway & Security**, enter your gateway URL (e.g. `https://xxx.mypinata.cloud`) and token, click **Test**, then **Save (encrypted)**. Tokens are protected with Windows DPAPI (CurrentUser).
-2. Go to **Download Queue** and paste one or more lines in any of these forms:
+1. Built-in public gateways work on first launch. Open **Download Queue** and paste one or more lines:
 
 ```text
 QmXoypizjW3WknFiJnKLwHCnL72vedxjQkDDP1mXWo6uco
@@ -65,24 +61,21 @@ https://ipfs.io/ipfs/bafybeigdyrzt5sfp7udm7hu76uh7y26nf3efuylqabf3oclgtqy55fbzdi
 /ipns/k51qzi5uqu5...
 ```
 
-3. Click **Start** — progress, speed and ETA are shown live.
-
-## Security
-
-Token-at-rest encryption (DPAPI on desktop; optional PBKDF2-600k + AES-256-GCM master password in the extension), cross-origin redirect blocking, path-traversal checks, and end-to-end log scrubbing. See [SECURITY.md](SECURITY.md) (Chinese) for the full STRIDE threat model. Report vulnerabilities via [private advisory](https://github.com/nauygnaf/ciddock/security/advisories/new).
+2. To use a private gateway, configure the gateway URL and token in **Gateway & Security**, test connectivity, and save.
 
 ## Build from source
+
+Requires Windows 10/11 (x64), [.NET 8.0 SDK](https://dotnet.microsoft.com/download/dotnet/8.0), and Node.js 20+ (extension tests).
 
 ```powershell
 dotnet build CidDock.sln -c Release -warnaserror
 dotnet test CidDock.sln -c Release --no-build
 cd extension; npm ci; npm test
-# Release build (self-contained exe + installer + checksums)
+
+# Release build (self-contained by default; pass -FrameworkDependent for the lightweight build)
 powershell -ExecutionPolicy Bypass -File scripts/build-release.ps1
 ```
 
-Requires .NET 8 SDK and Node.js 20+.
-
 ## License
 
-[MIT](LICENSE)
+[MIT](LICENSE). Report security issues via [GitHub Private Vulnerability Reporting](https://github.com/nauygnaf/ciddock/security/advisories/new).
