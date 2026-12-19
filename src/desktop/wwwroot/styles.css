@@ -665,7 +665,7 @@ html, body {
   color: var(--muted);
 }
 
-.worker-tag, .folder-tag {
+.worker-tag, .folder-tag, .verified-tag {
   padding: 1px 6px;
   border-radius: 5px;
   background: var(--surface-2);
@@ -673,6 +673,7 @@ html, body {
   font-size: 10.5px;
 }
 .worker-tag { background: var(--accent-soft); color: var(--accent); font-weight: 700; }
+.verified-tag { background: var(--ok-soft); color: var(--ok); font-weight: 700; }
 
 .task-actions { display: flex; align-items: center; gap: 6px; flex-shrink: 0; }
 

@@ -91,6 +91,28 @@ public sealed partial class DownloadEngine
     {
         lock (PathLock) ReservedPaths.Remove(path);
     }
+    /// <summary>
+    /// For single raw-codec CIDv1 blocks (0x55), cryptographically verifies the completed .part
+    /// file against the CID multihash before atomic commit. Deletes tainted .part files on mismatch.
+    /// </summary>
+    internal bool VerifyRawBlockIfApplicable(string cid, string? subPath, string partPath, string targetPath)
+    {
+        if (!CidBlockVerifier.IsRawSingleBlockVerifiable(cid, subPath))
+            return false;
+
+        if (!CidBlockVerifier.VerifyFile(cid, partPath))
+        {
+            TryDelete(partPath);
+            TryDelete(GetMetaPath(targetPath));
+            _logger?.Error("Verify", $"CID 完整性校验失败（疑似网关篡改或传输损坏）cid={cid}");
+            throw new IntegrityVerificationException(
+                $"内容完整性校验失败：下载数据与 CID ({cid}) 的哈希值不匹配，已拦截并删除临时文件。");
+        }
+
+        _logger?.Info("Verify", $"CID raw 块哈希校验通过 cid={cid}");
+        return true;
+    }
+
     internal static string CommitPartAndEnsureExtension(string partPath, string reservedTarget, string? contentTypeHint)
     {
         var desiredFinal = reservedTarget;

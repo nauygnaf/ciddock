@@ -82,6 +82,7 @@
       'task.etaSec': '剩余 {s} 秒',
       'task.etaMin': '剩余 {m} 分 {s} 秒',
       'task.resumableTag': '可续传',
+      'task.verifiedTag': '✓ CID 哈希已验',
       'task.btnPause': '暂停',
       'task.btnCancel': '取消',
       'task.btnReveal': '打开位置',
@@ -177,7 +178,19 @@
       'toast.confirmDeleteGw': '确认删除「{name}」及其已保存的加密密钥？此操作不可撤销。',
       'toast.deletedGw': '已删除该网关配置',
       'toast.gwDefaultName': '该网关',
-      'toast.langSwitched': '已切换为简体中文'
+      'toast.langSwitched': '已切换为简体中文',
+      'err.ERR_NO_VALID_CID': '未检测到有效的 IPFS CID（支持 Qm... / bafy... / /ipfs/... / ipfs://）',
+      'err.ERR_RESUME_NOT_FOUND': '未找到可续传的任务',
+      'err.ERR_GATEWAY_UNCONFIGURED': '请先在「网关与安全」中配置专属网关地址',
+      'err.ERR_TOKEN_MISSING': '当前网关尚未配置密钥，请先在「网关与安全」中填写',
+      'err.ERR_CROSS_ORIGIN_REDIRECT': '安全拦截：网关尝试跨源重定向，已拒绝跟随以防密钥泄露',
+      'err.ERR_HASH_MISMATCH': '内容完整性校验失败：下载字节与 CID 哈希不匹配，已拒绝落盘并删除临时文件',
+      'err.ERR_TIMEOUT': '请求超时：网关长时间无响应，请检查网络后重试',
+      'err.ERR_GATEWAY_AUTH': '网关鉴权失败（HTTP 401/403），请检查密钥是否有效或已过期',
+      'err.ERR_NOT_FOUND': '网关未找到该资源（HTTP 404），请确认 CID 或路径是否正确',
+      'err.ERR_RATE_LIMITED': '网关限流（HTTP 429），已自动降低并发上限，请稍后重试',
+      'err.ERR_PAUSED': '已暂停（已保留断点，可继续）',
+      'err.ERR_CANCELLED': '已取消下载'
     },
 
     en: {
@@ -259,6 +272,7 @@
       'task.etaSec': '{s}s left',
       'task.etaMin': '{m}m {s}s left',
       'task.resumableTag': 'Resumable',
+      'task.verifiedTag': '✓ CID VERIFIED',
       'task.btnPause': 'Pause',
       'task.btnCancel': 'Cancel',
       'task.btnReveal': 'Show in Folder',
@@ -354,7 +368,19 @@
       'toast.confirmDeleteGw': 'Delete "{name}" and its encrypted token? This cannot be undone.',
       'toast.deletedGw': 'Gateway profile deleted',
       'toast.gwDefaultName': 'this gateway',
-      'toast.langSwitched': 'Switched to English'
+      'toast.langSwitched': 'Switched to English',
+      'err.ERR_NO_VALID_CID': 'No valid IPFS CID found (supports Qm... / bafy... / /ipfs/... / ipfs://)',
+      'err.ERR_RESUME_NOT_FOUND': 'Resumable task not found',
+      'err.ERR_GATEWAY_UNCONFIGURED': 'Please configure a gateway URL in "Gateways & Vault" first',
+      'err.ERR_TOKEN_MISSING': 'Gateway token is not set. Please configure it in "Gateways & Vault"',
+      'err.ERR_CROSS_ORIGIN_REDIRECT': 'Blocked: gateway attempted a cross-origin redirect (prevented token leak)',
+      'err.ERR_HASH_MISMATCH': 'Integrity check failed: downloaded bytes do not match the CID hash (temp file deleted)',
+      'err.ERR_TIMEOUT': 'Request timed out: gateway did not respond in time',
+      'err.ERR_GATEWAY_AUTH': 'Gateway rejected credentials (HTTP 401/403). Check your token.',
+      'err.ERR_NOT_FOUND': 'Content not found on gateway (HTTP 404). Verify the CID or path.',
+      'err.ERR_RATE_LIMITED': 'Gateway rate limited (HTTP 429). Concurrency was automatically reduced.',
+      'err.ERR_PAUSED': 'Paused (checkpoint preserved)',
+      'err.ERR_CANCELLED': 'Download cancelled'
     }
   };
 

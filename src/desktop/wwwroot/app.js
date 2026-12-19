@@ -52,7 +52,13 @@
       if (timer) clearTimeout(timer);
       pending.delete(msg.replyTo);
       if (msg.ok) resolve(msg.data);
-      else reject(new Error(msg.error || t('toast.opFailed')));
+      else {
+        const key = msg.errorCode ? `err.${msg.errorCode}` : '';
+        const localized = key && I18n.MESSAGES[I18n.getLang()]?.[key] ? t(key) : (msg.error || t('toast.opFailed'));
+        const err = new Error(localized);
+        err.code = msg.errorCode || '';
+        reject(err);
+      }
       return;
     }
 
@@ -301,9 +307,19 @@
 
   function taskStructureKey(t, inGroup = false) {
     return [
-      I18n.getLang(), t.status, t.canResume ? '1' : '0', t.fileName, t.relativePath || '', t.extension, t.cid, t.source,
-      t.activeWorkers > 1 ? t.activeWorkers : 0, t.errorMessage || '', t.filePath || '', inGroup ? 'g' : 's'
+      I18n.getLang(), t.status, t.canResume ? '1' : '0', t.verified ? '1' : '0', t.fileName, t.relativePath || '', t.extension, t.cid, t.source,
+      t.activeWorkers > 1 ? t.activeWorkers : 0, t.errorCode || '', t.errorMessage || '', t.filePath || '', inGroup ? 'g' : 's'
     ].join('\u0001');
+  }
+
+  function localizedTaskError(task) {
+    if (task.errorCode) {
+      const key = `err.${task.errorCode}`;
+      if (I18n.MESSAGES[I18n.getLang()]?.[key]) {
+        return I18n.t(key);
+      }
+    }
+    return task.errorMessage || '';
   }
 
   function taskCardHtml(t, view, inGroup = false) {
@@ -312,6 +328,7 @@
     const subInGroup = inGroup && t.relativePath
       ? t.relativePath.split('/').slice(1, -1).join('/')
       : '';
+    const errText = isFailed ? localizedTaskError(t) : '';
     return `
       <div class="task-card ${cardState}" data-id="${esc(t.id)}">
         <div class="task-top">
@@ -323,6 +340,7 @@
               ${subInGroup ? `<span class="folder-tag">/${esc(subInGroup)}</span>` : ''}
               <span class="cid-mono" title="${esc(t.cid)}">${esc(shortCid(t.cid))}</span>
               ${t.activeWorkers > 1 && isRunning ? `<span class="worker-tag">${t.activeWorkers}T RANGE</span>` : ''}
+              ${t.verified && isDone ? `<span class="verified-tag">${esc(I18n.t('task.verifiedTag'))}</span>` : ''}
               ${canResume ? `<span class="folder-tag">${esc(I18n.t('task.resumableTag'))}</span>` : ''}
             </div>
           </div>
@@ -342,7 +360,7 @@
           <span>${esc(statusLeft)}</span>
           <span>${esc(statusRight)}</span>
         </div>
-        ${t.errorMessage && isFailed ? `<div class="error-line">${esc(t.errorMessage)}</div>` : ''}
+        ${errText ? `<div class="error-line">${esc(errText)}</div>` : ''}
       </div>
     `;
   }

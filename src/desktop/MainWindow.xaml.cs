@@ -452,7 +452,10 @@ public partial class MainWindow : Window
                 using var doc = JsonDocument.Parse(e.WebMessageAsJson);
                 var reqId = doc.RootElement.TryGetProperty("id", out var idEl) ? idEl.GetString() : null;
                 if (!string.IsNullOrEmpty(reqId))
-                    PostRaw(new { replyTo = reqId, ok = false, error = _store.Scrub(ex.Message) });
+                {
+                    var code = ex is DownloadEngine.EngineErrorException ee ? ee.Code : null;
+                    PostRaw(new { replyTo = reqId, ok = false, error = _store.Scrub(ex.Message), errorCode = code });
+                }
             }
             catch { }
         }
@@ -560,42 +563,72 @@ public partial class MainWindow : Window
         var customName = GetStr(payload, "fileName");
         var items = CidParser.ParseMany(text);
         if (items.Count == 0)
-            throw new InvalidOperationException("未检测到有效的 IPFS CID（支持 Qm... / bafy... / /ipfs/... / ipfs://）");
+            throw new DownloadEngine.EngineErrorException(
+                "ERR_NO_VALID_CID",
+                "未检测到有效的 IPFS CID（支持 Qm... / bafy... / /ipfs/... / ipfs://）");
 
-        var nameOverride = items.Count == 1 && !string.IsNullOrWhiteSpace(customName) ? customName : null;
+        var singleNameOverride = items.Count == 1 && !string.IsNullOrWhiteSpace(customName) ? customName : null;
 
-        // 单条目：可能是 UnixFS 目录 CID，先探测并按需展开为多个文件任务（保留相对目录结构）
-        if (items.Count == 1)
+        // 单条与批量粘贴均自动探测 UnixFS 目录 CID（最多探测前 20 条，共享 30 秒总超时预算）
+        const int maxBatchDirProbes = 20;
+        var created = new List<DownloadTaskSnapshot>();
+        var dirCount = 0;
+        var dirFilesTotal = 0;
+        long dirBytesTotal = 0;
+        var anyTruncated = false;
+        string? lastDirRoot = null;
+
+        using var batchCts = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        for (var i = 0; i < items.Count; i++)
         {
-            try
+            var item = items[i];
+            var itemName = i == 0 ? singleNameOverride : null;
+            var expandedDir = false;
+
+            if (i < maxBatchDirProbes && !batchCts.IsCancellationRequested)
             {
-                using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(30));
-                var listing = await _engine.TryGetDirectoryListingAsync(items[0], nameOverride, cts.Token);
-                if (listing is not null && listing.Files.Count > 0)
+                try
                 {
-                    var expanded = _engine.EnqueueDirectory(items[0], listing, nameOverride);
-                    return new
+                    var listing = await _engine.TryGetDirectoryListingAsync(item, itemName, batchCts.Token);
+                    if (listing is not null && listing.Files.Count > 0)
                     {
-                        tasks = expanded,
-                        directory = new
-                        {
-                            fileCount = listing.FileCount,
-                            totalBytes = listing.TotalBytes,
-                            rootName = listing.RootName,
-                            truncated = listing.Truncated
-                        }
-                    };
+                        var expanded = _engine.EnqueueDirectory(item, listing, itemName);
+                        created.AddRange(expanded);
+                        dirCount++;
+                        dirFilesTotal += listing.FileCount;
+                        dirBytesTotal += listing.TotalBytes;
+                        anyTruncated |= listing.Truncated;
+                        lastDirRoot = listing.RootName;
+                        expandedDir = true;
+                    }
+                }
+                catch (OperationCanceledException)
+                {
+                    // 探测超时则按普通文件入队，避免粘贴后长时间无响应
                 }
             }
-            catch (OperationCanceledException)
+
+            if (!expandedDir)
             {
-                // 探测超时则按普通文件入队，避免粘贴后长时间无响应
+                created.Add(_engine.Enqueue(item, itemName));
             }
         }
 
-        var created = new List<DownloadTaskSnapshot>();
-        foreach (var item in items)
-            created.Add(_engine.Enqueue(item, nameOverride));
+        if (dirCount > 0)
+        {
+            return new
+            {
+                tasks = created,
+                directory = new
+                {
+                    dirCount,
+                    fileCount = dirFilesTotal,
+                    totalBytes = dirBytesTotal,
+                    rootName = lastDirRoot ?? "",
+                    truncated = anyTruncated
+                }
+            };
+        }
 
         return new { tasks = created };
     }
@@ -603,7 +636,7 @@ public partial class MainWindow : Window
     private object HandleResume(string taskId)
     {
         var snap = _engine.Resume(taskId)
-                   ?? throw new InvalidOperationException("未找到可续传的任务");
+                   ?? throw new DownloadEngine.EngineErrorException("ERR_RESUME_NOT_FOUND", "未找到可续传的任务");
         return new { task = snap };
     }
 

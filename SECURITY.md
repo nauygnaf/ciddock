@@ -13,7 +13,7 @@
      - **主密码模式（推荐）**：PBKDF2-HMAC-SHA256（**600,000 次迭代**，128-bit 随机盐）派生 AES-256-GCM 密钥；会话密钥仅暂存于内存态 `chrome.storage.session`，浏览器关闭即失效，解锁失败触发指数退避（1s → 30s）。
 2. **URL 零密钥传输**
    - 桌面端与扩展端默认通过 HTTP 请求头（`x-pinata-gateway-token`、`Authorization: Bearer` 或自定义 Header）鉴权。
-   - 浏览器扩展使用 `chrome.downloads.download({ url: cleanUrl, headers })`，浏览器下载历史（`Ctrl+J`）中永远只记录干净 URL。
+   - 浏览器扩展通过**单域名作用域的 `declarativeNetRequest` 会话规则（`modifyHeaders`）**仅对已授权网关的 `/ipfs/` 路径注入鉴权头，不再向 `chrome.downloads.download({ headers })` 传密钥：即使网关在正式 GET 请求中发生跨源 3xx 重定向（如 302 跳转至第三方 CDN），目标域名不匹配 `requestDomains`，浏览器网络栈天然不会附带任何自定义鉴权头；下载历史（`Ctrl+J`）中永远只记录干净 URL。所有活跃下载结束或保险箱锁定时自动清除会话规则。
    - `PinataQueryLegacy` 仅作为桌面端旧网关兼容选项，UI 显式警告且默认不启用。
 3. **全链路脱敏（Scrub）**
    - WebView UI、错误弹窗、历史记录、滚动日志文件（`%LocalAppData%\CidDock\logs\`）及导出的诊断包（`.zip`）均强制经 `SecretStore.Scrub` 擦除明文及 URL 编码形态的 Token。
@@ -35,7 +35,7 @@
 | **TB-1** | 本地多实例 / 多进程 ↔ `%LocalAppData%\CidDock\` | `Global\CidDock` 单实例互斥体 + 当前用户专属命名管道激活 + `vault.json` 跨进程命名 Mutex |
 | **TB-2** | 桌面原生宿主 ↔ WebView2 前端 | 虚拟域 `https://app.ciddock.local` + 严格 CSP（响应头 + `<meta>`）+ 禁止外部导航与弹窗 + 禁 DevTools + 前端永不持明文 Token |
 | **TB-3** | 下载引擎 / 扩展后台 ↔ 外部网关与路由 | `AllowAutoRedirect = false`（扩展 `redirect: 'manual'`；因浏览器只返回不透明重定向，扩展改用**不带任何鉴权头**的 HEAD 请求探明目标地址，确认同源后才携带 Token 重发，无法确认则失败关闭），手动同源（Scheme+Host+Port）重定向限制；`subPath` 逐段编码并拒绝 `..` / `\` / 控制字符；入队时冻结不可变 `GatewaySnapshot` |
-| **TB-4** | 下载引擎 ↔ 本地下载目录 | `PathLock` 并发预留 + 单 `SafeFileHandle` / `RandomAccess.WriteAsync` + `Content-Range` 起点/终点/总长严格断言 + 魔数嗅探后 `File.Move(overwrite: false)` 原子落盘 |
+| **TB-4** | 下载引擎 ↔ 本地下载目录 | `PathLock` 并发预留 + 单 `SafeFileHandle` / `RandomAccess.WriteAsync` + `Content-Range` 起点/终点/总长严格断言 + 写断点元数据前先 `Flush` 刷盘 + 对 CIDv1 `raw` 单块启用落盘前流式哈希验块 + 魔数嗅探后 `File.Move(overwrite: false)` 原子落盘 |
 | **TB-5** | 不可信网页 DOM ↔ 扩展后台 | `content.js` 仅按需读取 DOM 文本与链接返回数据，零 Token 接触；`background.js` `onMessage` 严格校验 `sender.id` 与扩展页 URL 前缀 |
 
 ---
@@ -58,7 +58,7 @@
 1. **同一 Windows 登录用户下的高权限本机恶意软件**：DPAPI（CurrentUser）与扩展默认模式均运行在当前用户权限下，无法抵御已在同账户执行的恶意进程（如内存转储、直接调用同用户 DPAPI 解密）。对高敏场景建议浏览器扩展开启**主密码模式（600k PBKDF2）**，并定期轮换网关 Token。
 2. **传输层 HTTPS 强制与本地调试豁免**：桌面端与扩展端均已强制拦截“携带密钥的非本地明文 `http://` 网关”，仅豁免 `localhost` / `127.0.0.1` / `[::1]` 本地节点调试；若专属网关服务端自身被攻破，仍需在服务端及时吊销密钥。
 3. **旧版 Query 兼容模式（`PinataQueryLegacy`）**：启用该模式保存时会强制二次确认警告，且日志/错误层具备结构化正则兜底脱敏，但网络沿途代理仍可能记录 URL 查询参数，仅用于不支持 Header 的老旧网关临时调试。
-4. **`chrome.downloads.download` 扩展下载预检与 TOCTOU 边界**：扩展在调用 `chrome.downloads.download` 前已强制执行同源重定向预检（拦截跨源 3xx 并将确认同源的最终 URL 交给下载管理器）；理论上仅剩极小窗口的网关恶意 TOCTOU（HEAD 返回 200 而紧随 GET 返回跨源 302），因此仍建议仅信任用户自控的专属网关。
+4. **内容完整性校验范围（v0.2.1 → v1.0 演进）**：桌面端已对直接指向单块的 **CIDv1 `raw`（codec `0x55`）** 在原子落盘前强制执行本地流式 SHA-256 / identity 哈希校验（不匹配立即拦截并删临时文件）；对于多块 UnixFS DAG 文件与目录（CIDv0 / `dag-pb`），完整的 IPIP-402 Trustless Gateway（CARv1）逐块校验规划于 `v1.0`（详见 `docs/RFC-TRUSTLESS-V1.md`）。
 5. **IPNS 委托路由解析边界**：解析 `/ipns/k51...` 时通过 HTTPS 向官方 `delegated-ipfs.dev` 请求记录（绝不携带用户网关 Token，仅允许同源重定向，响应体限制 64 KB），客户端直接提取目标 `/ipfs/<CID>` 而不执行本地 Ed25519 密码学验签；高敏感内容建议直接使用不可变 `/ipfs/<CID>`。
 
 ---

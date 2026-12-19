@@ -126,6 +126,7 @@ public sealed class HistoryItem
     public string FilePath { get; set; } = "";
     public long SizeBytes { get; set; }
     public string Extension { get; set; } = "";
+    public bool Verified { get; set; }
     public DateTimeOffset CompletedAt { get; set; } = DateTimeOffset.Now;
 
     public HistoryItem Clone() => new()
@@ -136,6 +137,7 @@ public sealed class HistoryItem
         FilePath = FilePath,
         SizeBytes = SizeBytes,
         Extension = Extension,
+        Verified = Verified,
         CompletedAt = CompletedAt
     };
 }
@@ -222,6 +224,8 @@ public sealed class DownloadTaskSnapshot
     public int ActiveWorkers { get; set; }
     public string? FilePath { get; set; }
     public string? ErrorMessage { get; set; }
+    public string? ErrorCode { get; set; }
+    public bool Verified { get; set; }
     public string Extension { get; set; } = "";
     public DateTimeOffset CreatedAt { get; set; } = DateTimeOffset.Now;
 }

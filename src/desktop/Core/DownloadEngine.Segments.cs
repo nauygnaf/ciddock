@@ -91,12 +91,16 @@ public sealed partial class DownloadEngine
         long lastSavedReceived = received;
         var metaLock = new object();
 
-        void PersistProgress(bool force = false)
+        void PersistProgress(SafeFileHandle? handleToFlush, bool force = false)
         {
             lock (metaLock)
             {
                 var cur = Interlocked.Read(ref received);
                 if (!force && cur - lastSavedReceived < MetadataFlushStepBytes) return;
+                if (handleToFlush is { IsInvalid: false, IsClosed: false })
+                {
+                    try { RandomAccess.FlushToDisk(handleToFlush); } catch { }
+                }
                 lastSavedReceived = cur;
                 meta.ReceivedBytes = cur;
                 meta.UpdatedAt = DateTimeOffset.UtcNow;
@@ -135,7 +139,7 @@ public sealed partial class DownloadEngine
                 FileShare.Read,
                 FileOptions.Asynchronous))
             {
-                PersistProgress(force: true);
+                PersistProgress(fileHandle, force: true);
 
                 var tasks = segments.Select(async seg =>
                 {
@@ -143,18 +147,18 @@ public sealed partial class DownloadEngine
                     {
                         await DownloadSegmentAsync(
                             gw, token, cid, managed.SubPath, fileHandle, seg, totalSize,
-                            meta.ETag, meta.LastModified,
+                            segments.Count, meta.ETag, meta.LastModified,
                             bytesRead =>
                             {
                                 var nowTotal = Interlocked.Add(ref received, bytesRead);
-                                PersistProgress(force: false);
+                                PersistProgress(fileHandle, force: false);
                                 if (tracker.ShouldEmit(nowTotal, out var speed))
                                 {
                                     UpdateProgress(managed, nowTotal, totalSize, speed, segments.Count);
                                 }
                             },
                             lct);
-                        PersistProgress(force: true);
+                        PersistProgress(fileHandle, force: true);
                     }
                     catch
                     {
@@ -164,10 +168,13 @@ public sealed partial class DownloadEngine
                 }).ToList();
 
                 await Task.WhenAll(tasks);
+                PersistProgress(fileHandle, force: true);
             }
 
             Transition(managed, DownloadTaskStatus.Committing);
+            var verified = VerifyRawBlockIfApplicable(cid, managed.SubPath, partPath, targetPath);
             var finalPath = CommitPartAndEnsureExtension(partPath, targetPath, probe.ContentType);
+            lock (managed.StateLock) { managed.Snapshot.Verified = verified; }
             committed = true;
             TryDelete(GetMetaPath(targetPath));
             return (finalPath, totalSize);
@@ -176,7 +183,7 @@ public sealed partial class DownloadEngine
         {
             linkedCts.Cancel();
             // Persist latest segment offsets so the user can resume cleanly after failure/cancel/crash.
-            try { PersistProgress(force: true); } catch { }
+            try { PersistProgress(null, force: true); } catch { }
             throw;
         }
         finally
@@ -198,6 +205,7 @@ public sealed partial class DownloadEngine
         SafeFileHandle fileHandle,
         SegmentProgress seg,
         long totalSize,
+        int activeSegmentCount,
         string? etag,
         string? lastModified,
         Action<int> onBytes,
@@ -225,6 +233,11 @@ public sealed partial class DownloadEngine
 
                 if (resp.StatusCode != HttpStatusCode.PartialContent)
                 {
+                    if (resp.StatusCode == HttpStatusCode.TooManyRequests)
+                    {
+                        RecordGatewayRateLimit(gw.Id, activeSegmentCount);
+                    }
+
                     var decision = RetryPolicy.ClassifyHttpStatus(resp.StatusCode, resp.Headers.RetryAfter, attempts);
                     if (!decision.ShouldRetry)
                     {

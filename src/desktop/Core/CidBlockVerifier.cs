@@ -1,3 +1,4 @@
+using System.IO;
 using System.Security.Cryptography;
 
 namespace CidDock.Core;
@@ -91,6 +92,57 @@ public static class CidBlockVerifier
         if (decoded.HashCode == HashIdentity)
         {
             return CryptographicOperations.FixedTimeEquals(blockBytes, decoded.Digest);
+        }
+
+        return false;
+    }
+
+    /// <summary>
+    /// Returns true when the target is a single raw-codec CIDv1 block with no sub-path
+    /// and a supported multihash (sha2-256 or identity), meaning the entire downloaded file
+    /// can be cryptographically verified directly against the CID without needing a CAR/UnixFS DAG.
+    /// </summary>
+    public static bool IsRawSingleBlockVerifiable(string? cid, string? subPath)
+    {
+        if (!string.IsNullOrWhiteSpace(subPath)) return false;
+        if (!TryDecodeCid(cid, out var decoded) || decoded is null) return false;
+        return decoded.Version == 1 &&
+               decoded.Codec == CodecRaw &&
+               decoded.HashCode is HashSha256 or HashIdentity;
+    }
+
+    /// <summary>
+    /// Streaming file verification against a raw-codec CIDv1 (constant memory for SHA-256).
+    /// </summary>
+    public static bool VerifyFile(string cid, string filePath)
+    {
+        if (!TryDecodeCid(cid, out var decoded) || decoded is null)
+            return false;
+        if (decoded.Version != 1 || decoded.Codec != CodecRaw)
+            return false;
+        if (!File.Exists(filePath))
+            return false;
+
+        using var fs = new FileStream(filePath, FileMode.Open, FileAccess.Read, FileShare.Read);
+        if (decoded.HashCode == HashSha256)
+        {
+            if (decoded.Digest.Length != 32) return false;
+            var actual = SHA256.HashData(fs);
+            return CryptographicOperations.FixedTimeEquals(actual, decoded.Digest);
+        }
+
+        if (decoded.HashCode == HashIdentity)
+        {
+            if (fs.Length != decoded.Digest.Length) return false;
+            var actual = new byte[decoded.Digest.Length];
+            var read = 0;
+            while (read < actual.Length)
+            {
+                var n = fs.Read(actual, read, actual.Length - read);
+                if (n <= 0) return false;
+                read += n;
+            }
+            return CryptographicOperations.FixedTimeEquals(actual, decoded.Digest);
         }
 
         return false;

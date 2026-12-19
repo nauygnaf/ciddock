@@ -49,6 +49,9 @@ public sealed partial class DownloadEngine : IDisposable
     private readonly object _httpLock = new();
     private readonly List<HttpClient> _retiredClients = new();
     private readonly ConcurrentDictionary<string, ManagedTask> _tasks = new();
+    // 网关级 429 自适应并发缩容表：gatewayId -> (当前并发上限, 冷却截止时间戳)
+    private readonly ConcurrentDictionary<string, (int Cap, long ExpiresAtTicks)> _gatewayWorkerCaps = new();
+    private static readonly TimeSpan RateLimitCooldown = TimeSpan.FromMinutes(2);
 
     private HttpClient _http;
     private IpnsResolver _ipnsResolver;
@@ -80,6 +83,49 @@ public sealed partial class DownloadEngine : IDisposable
     public sealed class CrossOriginRedirectException : InvalidOperationException
     {
         public CrossOriginRedirectException(string message) : base(message) { }
+    }
+
+    public sealed class IntegrityVerificationException : InvalidOperationException
+    {
+        public IntegrityVerificationException(string message) : base(message) { }
+    }
+
+    public sealed class EngineErrorException : InvalidOperationException
+    {
+        public string Code { get; }
+        public EngineErrorException(string code, string message) : base(message) => Code = code;
+    }
+
+    internal int GetEffectiveMaxWorkers(string? gatewayId, int configuredWorkers)
+    {
+        var clamped = Math.Clamp(configuredWorkers, 1, 16);
+        if (string.IsNullOrWhiteSpace(gatewayId)) return clamped;
+        if (_gatewayWorkerCaps.TryGetValue(gatewayId, out var entry))
+        {
+            if (DateTimeOffset.UtcNow.UtcTicks < entry.ExpiresAtTicks)
+                return Math.Min(clamped, Math.Max(1, entry.Cap));
+            _gatewayWorkerCaps.TryRemove(gatewayId, out _);
+        }
+        return clamped;
+    }
+
+    internal int RecordGatewayRateLimit(string? gatewayId, int currentWorkers)
+    {
+        if (string.IsNullOrWhiteSpace(gatewayId)) return Math.Max(1, currentWorkers / 2);
+        var now = DateTimeOffset.UtcNow.UtcTicks;
+        var expires = now + RateLimitCooldown.Ticks;
+        var updated = _gatewayWorkerCaps.AddOrUpdate(
+            gatewayId,
+            _ => (Math.Max(1, Math.Max(1, currentWorkers) / 2), expires),
+            (_, existing) =>
+            {
+                var baseCap = now < existing.ExpiresAtTicks
+                    ? Math.Min(existing.Cap, Math.Max(1, currentWorkers))
+                    : Math.Max(1, currentWorkers);
+                return (Math.Max(1, baseCap / 2), expires);
+            });
+        _logger?.Warn("RateLimit", $"网关 {gatewayId} 返回 HTTP 429，自动将并发分段上限降至 {updated.Cap}（冷却 120s）");
+        return updated.Cap;
     }
 
     public DownloadEngine(
@@ -275,6 +321,8 @@ public sealed partial class DownloadEngine : IDisposable
         ActiveWorkers = s.ActiveWorkers,
         FilePath = s.FilePath,
         ErrorMessage = s.ErrorMessage,
+        ErrorCode = s.ErrorCode,
+        Verified = s.Verified,
         Extension = s.Extension,
         CreatedAt = s.CreatedAt
     };

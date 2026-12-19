@@ -251,6 +251,8 @@ public sealed partial class DownloadEngine
             managed.Removed = false;
             TransitionLocked(managed, DownloadTaskStatus.Queued);
             managed.Snapshot.ErrorMessage = null;
+            managed.Snapshot.ErrorCode = null;
+            managed.Snapshot.Verified = false;
             managed.Snapshot.SpeedBytesPerSec = 0;
             managed.Snapshot.EtaSeconds = 0;
             managed.ActiveRun = Task.Run(() => RunTaskAsync(managed, newCts, prevRun));
@@ -333,12 +335,12 @@ public sealed partial class DownloadEngine
 
             var gw = managed.Gateway;
             if (gw is null || string.IsNullOrWhiteSpace(gw.BaseUrl))
-                throw new InvalidOperationException("请先在「网关设置」中配置专属网关地址");
+                throw new EngineErrorException("ERR_GATEWAY_UNCONFIGURED", "请先在「网关设置」中配置专属网关地址");
 
             var token = _store.DecryptToken(gw);
             taskToken = token;
             if (gw.AuthMode != AuthMode.None && string.IsNullOrWhiteSpace(token))
-                throw new InvalidOperationException("当前网关尚未配置密钥，请先在「网关设置」中填写");
+                throw new EngineErrorException("ERR_TOKEN_MISSING", "当前网关尚未配置密钥，请先在「网关设置」中填写");
 
             var outDir = string.IsNullOrWhiteSpace(managed.DownloadDir)
                 ? SecretStore.GetDefaultDownloadDir()
@@ -389,7 +391,7 @@ public sealed partial class DownloadEngine
             string finalPath;
             long finalSize;
 
-            var maxWorkers = Math.Clamp(managed.ParallelWorkers, 1, 16);
+            var maxWorkers = GetEffectiveMaxWorkers(gw.Id, managed.ParallelWorkers);
             var canParallel = probe.AcceptsRanges && probe.ContentLength >= _parallelMinBytes && maxWorkers > 1;
 
             if (canParallel)
@@ -404,6 +406,10 @@ public sealed partial class DownloadEngine
                     throw;
                 }
                 catch (CrossOriginRedirectException)
+                {
+                    throw;
+                }
+                catch (IntegrityVerificationException)
                 {
                     throw;
                 }
@@ -444,6 +450,7 @@ public sealed partial class DownloadEngine
             string finalExt;
             string snapId;
             string snapCid;
+            bool snapVerified;
             lock (managed.StateLock)
             {
                 TransitionLocked(managed, DownloadTaskStatus.Completed);
@@ -458,16 +465,18 @@ public sealed partial class DownloadEngine
                 managed.Snapshot.EtaSeconds = 0;
                 managed.Snapshot.ActiveWorkers = 0;
                 managed.Snapshot.ErrorMessage = null;
+                managed.Snapshot.ErrorCode = null;
                 managed.ResumeTargetPath = null;
                 managed.ResumeMetadata = null;
                 finalFileName = managed.Snapshot.FileName;
                 finalExt = managed.Snapshot.Extension;
                 snapId = managed.Snapshot.Id;
                 snapCid = managed.Snapshot.Cid;
+                snapVerified = managed.Snapshot.Verified;
             }
             Emit(managed);
 
-            _logger?.Info("Download", $"任务完成 id={snapId} file={finalFileName} size={finalSize}");
+            _logger?.Info("Download", $"任务完成 id={snapId} file={finalFileName} size={finalSize} verified={snapVerified}");
 
             _store.AddHistory(new HistoryItem
             {
@@ -477,6 +486,7 @@ public sealed partial class DownloadEngine
                 FilePath = finalPath,
                 SizeBytes = finalSize,
                 Extension = finalExt,
+                Verified = snapVerified,
                 CompletedAt = DateTimeOffset.Now
             });
         }
@@ -496,6 +506,7 @@ public sealed partial class DownloadEngine
                     managed.Snapshot.SpeedBytesPerSec = 0;
                     managed.Snapshot.EtaSeconds = 0;
                     managed.Snapshot.ActiveWorkers = 0;
+                    managed.Snapshot.ErrorCode = paused ? "ERR_PAUSED" : "ERR_CANCELLED";
                     managed.Snapshot.ErrorMessage = paused
                         ? "已暂停（已保留断点，可继续）"
                         : (canResume ? "已取消下载（已保留断点，可继续）" : "已取消下载");
@@ -515,6 +526,7 @@ public sealed partial class DownloadEngine
                 managed.Snapshot.SpeedBytesPerSec = 0;
                 managed.Snapshot.EtaSeconds = 0;
                 managed.Snapshot.ActiveWorkers = 0;
+                managed.Snapshot.ErrorCode = "ERR_TIMEOUT";
                 managed.Snapshot.ErrorMessage = "请求超时：网关长时间无响应，请检查网络后重试";
             }
             Emit(managed);
@@ -524,6 +536,13 @@ public sealed partial class DownloadEngine
         {
             var canResume = HasResumableArtifacts(managed);
             var friendly = FriendlyHttpError(ex, taskToken);
+            var errCode = ex.StatusCode switch
+            {
+                HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden => "ERR_GATEWAY_AUTH",
+                HttpStatusCode.NotFound => "ERR_NOT_FOUND",
+                HttpStatusCode.TooManyRequests => "ERR_RATE_LIMITED",
+                _ => "ERR_HTTP_FAILED"
+            };
             lock (managed.StateLock)
             {
                 TransitionLocked(managed, DownloadTaskStatus.Failed);
@@ -531,10 +550,61 @@ public sealed partial class DownloadEngine
                 managed.Snapshot.SpeedBytesPerSec = 0;
                 managed.Snapshot.EtaSeconds = 0;
                 managed.Snapshot.ActiveWorkers = 0;
+                managed.Snapshot.ErrorCode = errCode;
                 managed.Snapshot.ErrorMessage = friendly;
             }
             Emit(managed);
             _logger?.Error("Download", $"任务 HTTP 失败 id={managed.Snapshot.Id}: {friendly}");
+        }
+        catch (IntegrityVerificationException ex)
+        {
+            var scrubbed = _store.Scrub(ex.Message, taskToken);
+            lock (managed.StateLock)
+            {
+                TransitionLocked(managed, DownloadTaskStatus.Failed);
+                managed.Snapshot.CanResume = false;
+                managed.Snapshot.Verified = false;
+                managed.Snapshot.SpeedBytesPerSec = 0;
+                managed.Snapshot.EtaSeconds = 0;
+                managed.Snapshot.ActiveWorkers = 0;
+                managed.Snapshot.ErrorCode = "ERR_HASH_MISMATCH";
+                managed.Snapshot.ErrorMessage = scrubbed;
+            }
+            Emit(managed);
+            _logger?.Error("Verify", $"任务完整性校验失败 id={managed.Snapshot.Id}: {scrubbed}");
+        }
+        catch (CrossOriginRedirectException ex)
+        {
+            var scrubbed = _store.Scrub(ex.Message, taskToken);
+            lock (managed.StateLock)
+            {
+                TransitionLocked(managed, DownloadTaskStatus.Failed);
+                managed.Snapshot.CanResume = false;
+                managed.Snapshot.SpeedBytesPerSec = 0;
+                managed.Snapshot.EtaSeconds = 0;
+                managed.Snapshot.ActiveWorkers = 0;
+                managed.Snapshot.ErrorCode = "ERR_CROSS_ORIGIN_REDIRECT";
+                managed.Snapshot.ErrorMessage = scrubbed;
+            }
+            Emit(managed);
+            _logger?.Error("Security", $"跨源重定向拦截 id={managed.Snapshot.Id}: {scrubbed}");
+        }
+        catch (EngineErrorException ex)
+        {
+            var canResume = HasResumableArtifacts(managed);
+            var scrubbed = _store.Scrub(ex.Message, taskToken);
+            lock (managed.StateLock)
+            {
+                TransitionLocked(managed, DownloadTaskStatus.Failed);
+                managed.Snapshot.CanResume = canResume;
+                managed.Snapshot.SpeedBytesPerSec = 0;
+                managed.Snapshot.EtaSeconds = 0;
+                managed.Snapshot.ActiveWorkers = 0;
+                managed.Snapshot.ErrorCode = ex.Code;
+                managed.Snapshot.ErrorMessage = scrubbed;
+            }
+            Emit(managed);
+            _logger?.Error("Download", $"任务失败 ({ex.Code}) id={managed.Snapshot.Id}: {scrubbed}");
         }
         catch (Exception ex)
         {
@@ -547,6 +617,7 @@ public sealed partial class DownloadEngine
                 managed.Snapshot.SpeedBytesPerSec = 0;
                 managed.Snapshot.EtaSeconds = 0;
                 managed.Snapshot.ActiveWorkers = 0;
+                managed.Snapshot.ErrorCode = "ERR_UNKNOWN";
                 managed.Snapshot.ErrorMessage = scrubbed;
             }
             Emit(managed);

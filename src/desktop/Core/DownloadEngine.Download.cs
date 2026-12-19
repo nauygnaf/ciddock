@@ -79,6 +79,11 @@ public sealed partial class DownloadEngine
                             continue;
                         }
 
+                        if (resp.StatusCode == HttpStatusCode.TooManyRequests)
+                        {
+                            RecordGatewayRateLimit(gw.Id, Math.Max(1, managed.ParallelWorkers));
+                        }
+
                         var decision = RetryPolicy.ClassifyHttpStatus(resp.StatusCode, resp.Headers.RetryAfter, attempt);
                         if (decision.ShouldRetry && attempt < MaxSingleStreamRetries)
                         {
@@ -183,6 +188,10 @@ public sealed partial class DownloadEngine
 
                             if (received - lastSavedBytes >= MetadataFlushStepBytes)
                             {
+                                // Flush buffered data to disk BEFORE persisting .part.json checkpoint
+                                // so a power loss never leaves metadata ahead of on-disk bytes.
+                                await fs.FlushAsync(ct);
+                                fs.Flush(flushToDisk: true);
                                 lastSavedBytes = received;
                                 meta.ReceivedBytes = received;
                                 meta.UpdatedAt = DateTimeOffset.UtcNow;
@@ -196,6 +205,7 @@ public sealed partial class DownloadEngine
                         }
 
                         await fs.FlushAsync(ct);
+                        fs.Flush(flushToDisk: true);
                     }
 
                     if (total > 0 && received < total)
@@ -207,7 +217,9 @@ public sealed partial class DownloadEngine
                     }
 
                     Transition(managed, DownloadTaskStatus.Committing);
+                    var verified = VerifyRawBlockIfApplicable(cid, managed.SubPath, partPath, reservedTarget);
                     var finalPath = CommitPartAndEnsureExtension(partPath, reservedTarget, effectiveContentType);
+                    lock (managed.StateLock) { managed.Snapshot.Verified = verified; }
                     committed = true;
                     TryDelete(GetMetaPath(reservedTarget));
                     return (finalPath, received);
@@ -217,6 +229,10 @@ public sealed partial class DownloadEngine
                     throw;
                 }
                 catch (CrossOriginRedirectException)
+                {
+                    throw;
+                }
+                catch (IntegrityVerificationException)
                 {
                     throw;
                 }

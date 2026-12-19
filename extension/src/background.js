@@ -22,6 +22,84 @@ import {
   saveVaultSettings,
   unlockVault
 } from './crypto-vault.js';
+import { CidDockError, ERROR_CODES, isSecurityOrAuthError } from './errors.js';
+
+export const GATEWAY_DNR_RULE_ID = 9001;
+const activeDownloadIds = new Set();
+
+/**
+ * Builds a narrow declarativeNetRequest session rule scoped strictly to the configured
+ * gateway hostname + /ipfs/ prefix so Chromium NEVER leaks custom auth headers on
+ * cross-origin 3xx redirects during chrome.downloads.download().
+ */
+export function buildGatewayDnrRule(baseUrl, headers) {
+  if (!baseUrl || !Array.isArray(headers) || headers.length === 0) return null;
+  const parsed = new URL(baseUrl);
+  const gwHost = parsed.hostname;
+  const gwOrigin = parsed.origin;
+  return {
+    id: GATEWAY_DNR_RULE_ID,
+    priority: 1,
+    action: {
+      type: 'modifyHeaders',
+      requestHeaders: headers.map((h) => ({
+        header: h.name,
+        operation: 'set',
+        value: h.value
+      }))
+    },
+    condition: {
+      urlFilter: `|${gwOrigin}/ipfs/`,
+      requestDomains: [gwHost],
+      resourceTypes: ['main_frame', 'other']
+    }
+  };
+}
+
+async function clearGatewayDnrRule() {
+  if (typeof chrome === 'undefined' || !chrome.declarativeNetRequest?.updateSessionRules) return;
+  try {
+    await chrome.declarativeNetRequest.updateSessionRules({
+      removeRuleIds: [GATEWAY_DNR_RULE_ID]
+    });
+  } catch {
+    // Ignore cleanup errors when rule does not exist
+  }
+}
+
+async function syncGatewayDnrRule(baseUrl, headers) {
+  if (typeof chrome === 'undefined' || !chrome.declarativeNetRequest?.updateSessionRules) {
+    if (headers.length > 0) {
+      throw new CidDockError(
+        ERROR_CODES.DNR_UNAVAILABLE,
+        '当前浏览器不支持 declarativeNetRequest 会话规则，已拒绝回退至不安全的下载请求头'
+      );
+    }
+    return;
+  }
+  const rule = buildGatewayDnrRule(baseUrl, headers);
+  if (!rule) {
+    await clearGatewayDnrRule();
+    return;
+  }
+  await chrome.declarativeNetRequest.updateSessionRules({
+    removeRuleIds: [GATEWAY_DNR_RULE_ID],
+    addRules: [rule]
+  });
+}
+
+if (typeof chrome !== 'undefined' && chrome.downloads?.onChanged) {
+  chrome.downloads.onChanged.addListener((delta) => {
+    if (!activeDownloadIds.has(delta.id)) return;
+    const state = delta.state?.current;
+    if (state === 'complete' || state === 'interrupted') {
+      activeDownloadIds.delete(delta.id);
+      if (activeDownloadIds.size === 0) {
+        clearGatewayDnrRule();
+      }
+    }
+  });
+}
 
 const ipnsCache = new Map(); // ipnsKey -> { cid, expiresAt }
 
@@ -95,7 +173,7 @@ if (typeof chrome !== 'undefined' && chrome.downloads?.onDeterminingFilename) {
 // Security: NEVER sends any user gateway token to delegated-ipfs.dev.
 async function resolveIpnsToCid(ipnsKey) {
   const key = String(ipnsKey || '').trim();
-  if (!isValidIpnsKey(key)) throw new Error('无效的 IPNS 键');
+  if (!isValidIpnsKey(key)) throw new CidDockError(ERROR_CODES.INVALID_IPNS, '无效的 IPNS 键');
 
   const hit = ipnsCache.get(key);
   if (hit && hit.expiresAt > Date.now()) return hit.cid;
@@ -109,19 +187,19 @@ async function resolveIpnsToCid(ipnsKey) {
       signal: ctrl.signal
     });
     if (!resp.ok) {
-      throw new Error(`IPNS 路由解析失败（HTTP ${resp.status}）`);
+      throw new CidDockError(ERROR_CODES.IPNS_RESOLVE_FAILED, `IPNS 路由解析失败（HTTP ${resp.status}）`, { status: resp.status });
     }
     const buf = await readHeadBytes(resp, 65536);
     let ascii = '';
     for (let i = 0; i < buf.length; i++) ascii += String.fromCharCode(buf[i]);
     const m = ascii.match(/\/ipfs\/(Qm[1-9A-HJ-NP-Za-km-z]{44}|b[a-z2-7]{50,120}|z[1-9A-HJ-NP-Za-km-z]{46,120})/);
-    if (!m) throw new Error('未能从 IPNS 记录中解析出有效的 /ipfs/ CID');
+    if (!m) throw new CidDockError(ERROR_CODES.IPNS_NO_CID, '未能从 IPNS 记录中解析出有效的 /ipfs/ CID');
 
     const cid = m[1];
     ipnsCache.set(key, { cid, expiresAt: Date.now() + 5 * 60 * 1000 });
     return cid;
   } catch (err) {
-    if (err?.name === 'AbortError') throw new Error('IPNS 路由解析超时（15 秒）');
+    if (err?.name === 'AbortError') throw new CidDockError(ERROR_CODES.IPNS_TIMEOUT, 'IPNS 路由解析超时（15 秒）');
     throw err;
   } finally {
     clearTimeout(timer);
@@ -132,13 +210,17 @@ async function buildAuthorizedContext(override = null) {
   const vault = await getRawVault();
   const baseUrl = normalizeGatewayUrl(override?.baseUrl ?? vault.baseUrl);
   if (!baseUrl) {
-    throw new Error('请先在设置页填写你的专属 IPFS 网关域名');
+    throw new CidDockError(ERROR_CODES.GATEWAY_UNCONFIGURED, '请先在设置页填写你的专属 IPFS 网关域名');
   }
 
   const originPattern = gatewayOriginPattern(baseUrl);
   const granted = await chrome.permissions.contains({ origins: [originPattern] });
   if (!granted) {
-    throw new Error(`尚未授予网关域名访问权限（${originPattern}），请先点击保存并授权`);
+    throw new CidDockError(
+      ERROR_CODES.HOST_PERMISSION_MISSING,
+      `尚未授予网关域名访问权限（${originPattern}），请先点击保存并授权`,
+      { origin: originPattern }
+    );
   }
 
   const authMode = override?.authMode || vault.authMode || 'PinataHeader';
@@ -151,9 +233,9 @@ async function buildAuthorizedContext(override = null) {
     token = (override?.token || '').trim() || await resolveToken();
     if (!token) {
       if (vault.passphraseProtected && vault.encryptedToken) {
-        throw new Error('VAULT_LOCKED');
+        throw new CidDockError(ERROR_CODES.VAULT_LOCKED, 'VAULT_LOCKED');
       }
-      throw new Error('尚未配置网关密钥，请先在设置页填写 Gateway Token');
+      throw new CidDockError(ERROR_CODES.TOKEN_MISSING, '尚未配置网关密钥，请先在设置页填写 Gateway Token');
     }
   }
 
@@ -205,14 +287,20 @@ async function fetchSameOriginWithUrl(initialUrl, options = {}, maxRedirects = 5
     const resp = await fetch(currentUrl, { ...options, redirect: 'manual' });
     if (resp.type === 'opaqueredirect') {
       if (hop === maxRedirects) {
-        throw new Error(`同源重定向次数超过上限（${maxRedirects} 次）`);
+        throw new CidDockError(ERROR_CODES.REDIRECT_LIMIT, `同源重定向次数超过上限（${maxRedirects} 次）`, { max: maxRedirects });
       }
       const target = await discoverRedirectTarget(currentUrl, options.signal);
       if (!target) {
-        throw new Error('安全拦截：网关返回了无法确认目标的重定向，已拒绝跟随以防密钥泄露');
+        throw new CidDockError(
+          ERROR_CODES.OPAQUE_REDIRECT,
+          '安全拦截：网关返回了无法确认目标的重定向，已拒绝跟随以防密钥泄露'
+        );
       }
       if (new URL(target).origin !== new URL(currentUrl).origin) {
-        throw new Error('安全拦截：网关尝试跨源重定向，已拒绝跟随以防密钥泄露');
+        throw new CidDockError(
+          ERROR_CODES.CROSS_ORIGIN_REDIRECT,
+          '安全拦截：网关尝试跨源重定向，已拒绝跟随以防密钥泄露'
+        );
       }
       currentUrl = target;
       continue;
@@ -223,19 +311,22 @@ async function fetchSameOriginWithUrl(initialUrl, options = {}, maxRedirects = 5
     }
     const loc = resp.headers.get('location');
     if (!loc) {
-      throw new Error('网关返回重定向但缺少 Location 响应头');
+      throw new CidDockError(ERROR_CODES.REDIRECT_NO_LOCATION, '网关返回重定向但缺少 Location 响应头');
     }
     if (hop === maxRedirects) {
-      throw new Error(`同源重定向次数超过上限（${maxRedirects} 次）`);
+      throw new CidDockError(ERROR_CODES.REDIRECT_LIMIT, `同源重定向次数超过上限（${maxRedirects} 次）`, { max: maxRedirects });
     }
     const prev = new URL(currentUrl);
     const next = new URL(loc, prev);
     if (prev.origin !== next.origin) {
-      throw new Error('安全拦截：网关尝试跨源重定向，已拒绝跟随以防密钥泄露');
+      throw new CidDockError(
+        ERROR_CODES.CROSS_ORIGIN_REDIRECT,
+        '安全拦截：网关尝试跨源重定向，已拒绝跟随以防密钥泄露'
+      );
     }
     currentUrl = next.toString();
   }
-  throw new Error('重定向处理异常终止');
+  throw new CidDockError(ERROR_CODES.REDIRECT_LIMIT, '重定向处理异常终止', { max: maxRedirects });
 }
 
 async function fetchSameOrigin(initialUrl, options = {}, maxRedirects = 5) {
@@ -290,7 +381,7 @@ async function probeUrlMetadata(cleanUrl, hdrObj, { needSniff = true, timeoutMs 
       signal: ctrl.signal
     });
     if (resp.status === 401 || resp.status === 403) {
-      throw new Error(`密钥被拒绝（HTTP ${resp.status}）`);
+      throw new CidDockError(ERROR_CODES.GATEWAY_AUTH_FAILED, `密钥被拒绝（HTTP ${resp.status}）`, { status: resp.status });
     }
     finalUrl = resolvedUrl;
     if (resp.ok) {
@@ -300,11 +391,11 @@ async function probeUrlMetadata(cleanUrl, hdrObj, { needSniff = true, timeoutMs 
       ext = extensionFromMime(contentType);
     }
   } catch (err) {
-    const msg = String(err?.message || '');
-    if (msg.includes('安全拦截') || msg.includes('HTTP 401') || msg.includes('HTTP 403')) {
+    if (isSecurityOrAuthError(err)) {
       throw err;
     }
-    // Non-security HEAD error (e.g. gateway disallows HEAD 405): continue with cleanUrl
+    // Non-security HEAD error (e.g. gateway disallows HEAD 405): continue safely because
+    // download auth is enforced at the network layer via host-scoped declarativeNetRequest rules.
   } finally {
     clearTimeout(timer);
   }
@@ -320,7 +411,7 @@ async function probeUrlMetadata(cleanUrl, hdrObj, { needSniff = true, timeoutMs 
         signal: rangeCtrl.signal
       });
       if (rangeResp.status === 401 || rangeResp.status === 403) {
-        throw new Error(`密钥被拒绝（HTTP ${rangeResp.status}）`);
+        throw new CidDockError(ERROR_CODES.GATEWAY_AUTH_FAILED, `密钥被拒绝（HTTP ${rangeResp.status}）`, { status: rangeResp.status });
       }
       finalUrl = rangeUrl;
       if (rangeResp.ok || rangeResp.status === 206) {
@@ -336,8 +427,7 @@ async function probeUrlMetadata(cleanUrl, hdrObj, { needSniff = true, timeoutMs 
         }
       }
     } catch (err) {
-      const msg = String(err?.message || '');
-      if (msg.includes('安全拦截') || msg.includes('HTTP 401') || msg.includes('HTTP 403')) {
+      if (isSecurityOrAuthError(err)) {
         throw err;
       }
       // Ignore probe error; download can still proceed
@@ -354,7 +444,7 @@ async function probeItemMetadata(cid, subPath, isIpns = false) {
   if (isIpns) {
     targetCid = await resolveIpnsToCid(cid);
   }
-  if (!isValidCid(targetCid)) throw new Error('无效的 CID');
+  if (!isValidCid(targetCid)) throw new CidDockError(ERROR_CODES.INVALID_CID, '无效的 CID');
   const { baseUrl, headers } = await buildAuthorizedContext();
   const cleanUrl = makeCleanUrl(baseUrl, targetCid, subPath);
   const hdrObj = headerArrayToObject(headers);
@@ -367,7 +457,7 @@ async function downloadCidItem(item) {
   if (item?.isIpns) {
     targetCid = await resolveIpnsToCid(targetCid);
   }
-  if (!isValidCid(targetCid)) throw new Error('无效的 CID');
+  if (!isValidCid(targetCid)) throw new CidDockError(ERROR_CODES.INVALID_CID, '无效的 CID');
   const { baseUrl, headers } = await buildAuthorizedContext();
   const cleanUrl = makeCleanUrl(baseUrl, targetCid, item.subPath);
   const hdrObj = headerArrayToObject(headers);
@@ -375,7 +465,7 @@ async function downloadCidItem(item) {
   let filename = sanitizeFilename(item.name) || targetCid;
   const needMeta = !hasExtension(filename);
 
-  // Merged security preflight HEAD + metadata/magic-byte probe (reuses HEAD response headers).
+  // Lightweight metadata/magic-byte probe (optional when extension is already known).
   const meta = await probeUrlMetadata(cleanUrl, hdrObj, { needSniff: needMeta });
   const safeDownloadUrl = meta.finalUrl;
 
@@ -388,18 +478,21 @@ async function downloadCidItem(item) {
     }
   }
 
-  // 先按 URL 登记期望文件名（防止 onDeterminingFilename 早于 download() resolve 触发），
-  // 拿到 downloadId 后同步登记，确保 100% 覆盖网关返回的裸 CID Content-Disposition。
+  // Security: inject auth headers via host-scoped declarativeNetRequest session rule
+  // instead of chrome.downloads.download({ headers }). If the gateway ever returns a
+  // cross-origin 3xx redirect (e.g. to a CDN), Chromium naturally strips/omits the header
+  // because the redirected host does not match requestDomains.
+  await syncGatewayDnrRule(baseUrl, headers);
+
   const expiresAt = registerPendingFilename(safeDownloadUrl, filename);
 
-  // Security: pass token strictly via HTTP Headers so browser download history stores ONLY cleanUrl.
   const downloadId = await chrome.downloads.download({
     url: safeDownloadUrl,
     filename,
-    headers,
     conflictAction: 'uniquify',
     saveAs: false
   });
+  activeDownloadIds.add(downloadId);
   pendingFilenamesById.set(downloadId, { filename, expiresAt });
 
   return { downloadId, filename };
@@ -429,7 +522,8 @@ async function testGatewayConnection(override = null) {
       return verdict;
     }
     // HTTP 404 不能证明鉴权生效：部分网关对未授权请求或探测路径同样返回 404。
-    // 认证模式下补发一次匿名 HEAD，仅当匿名请求被 401/403 拒绝时才确认 Header 鉴权生效。
+    // 认证模式下补发一次匿名 HEAD，先清除 DNR 会话规则确保探针绝不携带鉴权头。
+    await clearGatewayDnrRule();
     try {
       const anonResp = await fetchSameOrigin(probeUrl, { method: 'HEAD', headers: {}, signal: ctrl.signal });
       return classifyGatewayProbe({
@@ -466,6 +560,7 @@ async function scanTabOnDemand(tabId) {
   };
 }
 
+if (typeof chrome !== 'undefined' && chrome.runtime?.onMessage) {
 chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   // Mode B strict boundary: only extension's own pages (popup / options) may invoke background actions.
   const fromExtensionPage =
@@ -537,7 +632,13 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
             results.push({ key: item.key, ok: true, ...res });
           } catch (err) {
             const safeErr = await scrubWithActiveVault(err?.message || String(err));
-            results.push({ key: item.key, ok: false, error: safeErr });
+            results.push({
+              key: item.key,
+              ok: false,
+              error: safeErr,
+              errorCode: err?.code || ERROR_CODES.UNKNOWN,
+              errorParams: err?.params || {}
+            });
           }
         }
         sendResponse({ ok: true, data: { results } });
@@ -570,12 +671,14 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       }
 
       case 'vault.lock': {
+        await clearGatewayDnrRule();
         const status = await lockVault();
         sendResponse({ ok: true, data: status });
         return;
       }
 
       case 'vault.clearToken': {
+        await clearGatewayDnrRule();
         const status = await clearVaultToken();
         sendResponse({ ok: true, data: status });
         return;
@@ -593,8 +696,14 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   })().catch(async (err) => {
     const extra = [msg?.payload?.token, msg?.passphrase].filter(Boolean);
     const safeErr = await scrubWithActiveVault(err?.message || String(err), extra);
-    sendResponse({ ok: false, error: safeErr });
+    sendResponse({
+      ok: false,
+      error: safeErr,
+      errorCode: err?.code || ERROR_CODES.UNKNOWN,
+      errorParams: err?.params || {}
+    });
   });
 
   return true;
 });
+}

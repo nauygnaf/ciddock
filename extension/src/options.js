@@ -23,6 +23,15 @@ async function initTheme() {
   }
 }
 
+function formatRpcError(resp) {
+  if (resp?.errorCode) {
+    const key = `err.${resp.errorCode}`;
+    const translated = t(key, resp.errorParams || {});
+    if (translated !== key) return translated;
+  }
+  return resp?.error || t('common.opFailed');
+}
+
 function send(msg) {
   return new Promise((resolve, reject) => {
     chrome.runtime.sendMessage(msg, (resp) => {
@@ -30,7 +39,7 @@ function send(msg) {
         reject(new Error(chrome.runtime.lastError.message));
         return;
       }
-      if (!resp?.ok) reject(new Error(resp?.error || t('common.opFailed')));
+      if (!resp?.ok) reject(new Error(formatRpcError(resp)));
       else resolve(resp.data);
     });
   });

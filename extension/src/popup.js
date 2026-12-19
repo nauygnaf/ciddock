@@ -45,6 +45,15 @@ async function initTheme() {
   }
 }
 
+function formatRpcError(resp) {
+  if (resp?.errorCode) {
+    const key = `err.${resp.errorCode}`;
+    const translated = t(key, resp.errorParams || {});
+    if (translated !== key) return translated;
+  }
+  return resp?.error || t('common.reqFailed');
+}
+
 function send(msg) {
   return new Promise((resolve, reject) => {
     chrome.runtime.sendMessage(msg, (resp) => {
@@ -52,8 +61,13 @@ function send(msg) {
         reject(new Error(chrome.runtime.lastError.message));
         return;
       }
-      if (!resp?.ok) reject(new Error(resp?.error || t('common.reqFailed')));
-      else resolve(resp.data);
+      if (!resp?.ok) {
+        const err = new Error(formatRpcError(resp));
+        err.code = resp?.errorCode || '';
+        reject(err);
+      } else {
+        resolve(resp.data);
+      }
     });
   });
 }
@@ -109,7 +123,9 @@ function renderStatus() {
     dot.classList.remove('ok');
     lockNowBtn.classList.add('hidden');
   } else {
-    sub.textContent = t('popup.statusReady', { name: v.name });
+    sub.textContent = v.passphraseProtected
+      ? t('popup.statusReadyPassphrase', { name: v.name })
+      : t('popup.statusReady', { name: v.name });
     dot.classList.add('ok');
     lockNowBtn.classList.toggle('hidden', !v.passphraseProtected);
   }
@@ -235,7 +251,7 @@ async function downloadSelection(items, isBatch = false) {
     okList.forEach((r) => setCardDownloadState(r.key, 'done'));
     failList.forEach((r) => setCardDownloadState(r.key, 'idle'));
 
-    if (failList.some((f) => f.error === 'VAULT_LOCKED')) {
+    if (failList.some((f) => f.errorCode === 'VAULT_LOCKED' || f.error === 'VAULT_LOCKED')) {
       showToast(t('popup.toastVaultLocked'));
       await reloadState();
       return;
@@ -244,9 +260,9 @@ async function downloadSelection(items, isBatch = false) {
     if (okList.length > 0 && failList.length === 0) {
       showToast(t('popup.toastStartedAll', { ok: okList.length }));
     } else if (okList.length > 0) {
-      showToast(t('popup.toastStartedPartial', { ok: okList.length, fail: failList.length, err: failList[0].error }));
+      showToast(t('popup.toastStartedPartial', { ok: okList.length, fail: failList.length, err: formatRpcError(failList[0]) }));
     } else {
-      showToast(t('popup.toastFailed', { err: failList[0]?.error || t('popup.toastUnknownErr') }));
+      showToast(t('popup.toastFailed', { err: failList[0] ? formatRpcError(failList[0]) : t('popup.toastUnknownErr') }));
     }
   } catch (err) {
     pendingItems.forEach((it) => setCardDownloadState(it.key, 'idle'));
@@ -437,7 +453,7 @@ function bindEvents() {
           // 局部刷新卡片元数据，绝不整表重绘打断用户正在编辑的文件名
           patchItemCard(item);
         } catch (err) {
-          if (err.message === 'VAULT_LOCKED') {
+          if (err.code === 'VAULT_LOCKED' || err.message === 'VAULT_LOCKED') {
             abortedByLock = true;
             break;
           }

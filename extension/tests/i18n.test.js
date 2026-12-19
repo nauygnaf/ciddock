@@ -15,7 +15,8 @@ describe('extension i18n', () => {
     setLang('en');
     expect(getLang()).toBe('en');
     expect(t('popup.batchBtn', { n: 3 })).toBe('Download (3) →');
-    expect(t('popup.statusReady', { name: 'Pinata' })).toBe('Pinata · Vault Ready');
+    expect(t('popup.statusReady', { name: 'Pinata' })).toBe('Pinata · Sandbox Ready');
+    expect(t('popup.statusReadyPassphrase', { name: 'Pinata' })).toBe('Pinata · Vault Unlocked');
 
     setLang('zh');
     expect(getLang()).toBe('zh');
