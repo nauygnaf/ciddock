@@ -53,7 +53,7 @@ Windows 桌面高速下载器 + Chrome / Edge 浏览器一键捕获插件
 | 私有网关 Token 不进入下载历史 | 否（拼在 URL 里） | 不适用 | **是（Header 鉴权）** |
 | 网页批量抓取 CID | 否 | 否 | **是（浏览器插件）** |
 
-> CidDock 的定位是**网关下载客户端**，不是 IPFS 节点：它不做内容寻址校验和 P2P 分发，而是把"从你信任的网关把文件高速、安全地拉下来"这件事做好。
+> CidDock 开箱即用内置公共 IPFS 网关（支持一键测速自动选最快），也支持配置自己的 Pinata / 自建专属网关；对单块 CIDv1 `raw` 文件在落盘前自动做 SHA-256 哈希验块，完整的 Trustless CARv1 全 DAG 校验见 [`docs/RFC-TRUSTLESS-V1.md`](docs/RFC-TRUSTLESS-V1.md)。
 
 ---
 
@@ -65,7 +65,8 @@ Windows 桌面高速下载器 + Chrome / Edge 浏览器一键捕获插件
 
 | 文件名 | 适合谁 | 说明 |
 |---|---|---|
-| `CidDock-Setup-x.x.x-win-x64.exe` | **绝大多数用户（推荐）** | 一键安装向导，内置运行环境，装完就能用 |
+| `CidDock-Setup-x.x.x-win-x64-fd.exe` | **已装 .NET 8 桌面运行时的用户（轻量推荐）** | 体积更小（约 20 MB），安装时自动检测并引导缺失的运行时 |
+| `CidDock-Setup-x.x.x-win-x64.exe` | **不想折腾运行环境的绝大多数用户** | 一键安装向导，内置完整运行环境，装完即用 |
 | `CidDock.exe` | 喜欢绿色免安装的用户 | 单个可执行文件，双击直接运行，无需安装 |
 
 > 系统要求：Windows 10（1809 及以上）或 Windows 11（64 位）。

@@ -221,12 +221,13 @@
     const ready = Boolean(activeGw && activeGw.baseUrl && (activeGw.authMode === 'None' || activeGw.hasToken));
 
     document.getElementById('headerGatewayDot').classList.toggle('ready', ready);
+    const isPublicReady = ready && activeGw.authMode === 'None';
     document.getElementById('headerGatewayText').textContent = ready
-      ? t('status.gwReady', { name: activeGw.name })
+      ? (isPublicReady ? t('status.gwReadyPublic', { name: activeGw.name }) : t('status.gwReady', { name: activeGw.name }))
       : (activeGw?.baseUrl ? t('status.gwNeedToken', { name: activeGw.name }) : t('status.gwUnset'));
 
     document.getElementById('teleGatewayShort').textContent = ready
-      ? t('tele.gwHeader', { name: activeGw.name })
+      ? (isPublicReady ? t('tele.gwPublic', { name: activeGw.name }) : t('tele.gwHeader', { name: activeGw.name }))
       : t('tele.gwUnset');
 
     document.getElementById('setupBanner').classList.toggle('hidden', ready);
@@ -962,6 +963,42 @@
       const res = await rpc('gateway.setActive', { id });
       state.config = res.config;
       renderConfig();
+    });
+
+    document.getElementById('benchmarkPublicBtn').addEventListener('click', async () => {
+      const btn = document.getElementById('benchmarkPublicBtn');
+      const box = document.getElementById('benchmarkResults');
+      if (btn.disabled) return;
+      btn.disabled = true;
+      btn.textContent = t('gw.benchmarkBtnBusy');
+      try {
+        const res = await rpc('gateway.benchmarkPublic');
+        if (res.config) {
+          state.config = res.config;
+          state.selectedGatewayId = res.config.activeGatewayId;
+          renderConfig();
+        }
+        const rows = (res.results || []).map((r) => {
+          const isBest = res.fastestId && r.id === res.fastestId;
+          const badge = r.ok ? `${r.latencyMs} ms` : t('gw.benchmarkUnreachable');
+          return `<div class="bench-row ${isBest ? 'best' : ''} ${r.ok ? '' : 'fail'}">
+            <span>${esc(r.name)}</span>
+            <strong>${esc(badge)}</strong>
+          </div>`;
+        }).join('');
+        box.innerHTML = `<div class="bench-title">${esc(t('gw.benchmarkHeader'))}</div>${rows}`;
+        box.classList.remove('hidden');
+        if (res.fastestName) {
+          toast(t('toast.benchSelected', { name: res.fastestName, ms: res.fastestLatencyMs }));
+        } else {
+          toast(t('toast.benchNone'), true);
+        }
+      } catch (err) {
+        toast(err.message, true);
+      } finally {
+        btn.disabled = false;
+        btn.textContent = t('gw.benchmarkBtn');
+      }
     });
 
     document.getElementById('exportDiagBtn').addEventListener('click', async () => {

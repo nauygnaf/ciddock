@@ -13,6 +13,21 @@ namespace CidDock.Core;
 
 public sealed record GatewayTestResult(bool Success, int StatusCode, string Message, long LatencyMs);
 
+public sealed record PublicGatewayProbeResult(
+    string Id,
+    string Name,
+    string BaseUrl,
+    bool Ok,
+    int StatusCode,
+    long LatencyMs);
+
+public sealed record PublicGatewayBenchmarkResult(
+    IReadOnlyList<PublicGatewayProbeResult> Results,
+    string? FastestId,
+    string? FastestName,
+    long FastestLatencyMs,
+    SafeConfigDto? Config);
+
 public sealed partial class DownloadEngine : IDisposable
 {
     internal const long DefaultParallelMinBytes = 4L * 1024 * 1024; // 4 MB

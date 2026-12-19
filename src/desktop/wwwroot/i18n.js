@@ -44,6 +44,7 @@
       'tele.idle': '空闲 · 共 {total} 任务',
       'tele.idleZero': '空闲 · 0 任务',
       'tele.gwHeader': '{name} · Header',
+      'tele.gwPublic': '{name} · 公开',
       'tele.gwUnset': '待配置网关',
 
       // Enqueue pending
@@ -104,6 +105,11 @@
       'gw.desc': 'Windows DPAPI 当前用户绑定加密 · HTTP 请求头鉴权 · 跨源重定向拦截',
       'gw.exportDiag': '导出诊断包',
       'gw.exportDiagTitle': '导出脱敏日志、配置与环境版本用于排错',
+      'gw.benchmarkBtn': '⚡ 测速选最快',
+      'gw.benchmarkBtnBusy': '测速中…',
+      'gw.benchmarkTitle': '并发测试内置公共 IPFS 网关延迟并自动选中最快节点',
+      'gw.benchmarkHeader': '公共网关测速结果',
+      'gw.benchmarkUnreachable': '不可达',
       'gw.addBtn': '+ 新增网关',
       'gw.sec1': 'DPAPI CurrentUser 账户级静态加密',
       'gw.sec2': '默认 Header 鉴权 · URL 零密钥泄露',
@@ -138,6 +144,7 @@
       // Statusbar & speed popover
       'status.gwTitle': '点击管理专属网关与密钥',
       'status.gwReady': '{name} · DPAPI 已加密',
+      'status.gwReadyPublic': '{name} · 公开网关',
       'status.gwNeedToken': '{name} · 待填密钥',
       'status.gwUnset': '未配置专属网关',
       'status.dirTitle': '默认下载目录：{dir}（点击更改）',
@@ -179,6 +186,8 @@
       'toast.deletedGw': '已删除该网关配置',
       'toast.gwDefaultName': '该网关',
       'toast.langSwitched': '已切换为简体中文',
+      'toast.benchSelected': '已切换至最快公共网关：{name}（{ms} ms）',
+      'toast.benchNone': '所有公共网关均暂不可达，请检查网络或配置私有网关',
       'err.ERR_NO_VALID_CID': '未检测到有效的 IPFS CID（支持 Qm... / bafy... / /ipfs/... / ipfs://）',
       'err.ERR_RESUME_NOT_FOUND': '未找到可续传的任务',
       'err.ERR_GATEWAY_UNCONFIGURED': '请先在「网关与安全」中配置专属网关地址',
@@ -234,6 +243,7 @@
       'tele.idle': 'Idle · {total} task(s)',
       'tele.idleZero': 'Idle · 0 tasks',
       'tele.gwHeader': '{name} · Header',
+      'tele.gwPublic': '{name} · Public',
       'tele.gwUnset': 'No gateway set',
 
       // Enqueue pending
@@ -294,6 +304,11 @@
       'gw.desc': 'Windows DPAPI CurrentUser encryption · Header-only auth · Cross-origin redirect protection',
       'gw.exportDiag': 'Export Diagnostics',
       'gw.exportDiagTitle': 'Export scrubbed logs, settings, and version info for troubleshooting',
+      'gw.benchmarkBtn': '⚡ Auto-Pick Fastest',
+      'gw.benchmarkBtnBusy': 'Probing…',
+      'gw.benchmarkTitle': 'Benchmark built-in public IPFS gateways in parallel and select the fastest one',
+      'gw.benchmarkHeader': 'Public Gateway Latency',
+      'gw.benchmarkUnreachable': 'Offline',
       'gw.addBtn': '+ Add Gateway',
       'gw.sec1': 'Windows DPAPI CurrentUser encryption at rest',
       'gw.sec2': 'Header-based auth by default · Zero token leaks in URLs',
@@ -328,6 +343,7 @@
       // Statusbar & speed popover
       'status.gwTitle': 'Manage gateways & security vault',
       'status.gwReady': '{name} · DPAPI Encrypted',
+      'status.gwReadyPublic': '{name} · Public Gateway',
       'status.gwNeedToken': '{name} · Token required',
       'status.gwUnset': 'No gateway configured',
       'status.dirTitle': 'Download folder: {dir} (click to change)',
@@ -369,6 +385,8 @@
       'toast.deletedGw': 'Gateway profile deleted',
       'toast.gwDefaultName': 'this gateway',
       'toast.langSwitched': 'Switched to English',
+      'toast.benchSelected': 'Switched to fastest public gateway: {name} ({ms} ms)',
+      'toast.benchNone': 'No public gateway responded — check your network or configure a private gateway',
       'err.ERR_NO_VALID_CID': 'No valid IPFS CID found (supports Qm... / bafy... / /ipfs/... / ipfs://)',
       'err.ERR_RESUME_NOT_FOUND': 'Resumable task not found',
       'err.ERR_GATEWAY_UNCONFIGURED': 'Please configure a gateway URL in "Gateways & Vault" first',

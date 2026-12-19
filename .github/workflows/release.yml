@@ -36,12 +36,17 @@ jobs:
         working-directory: extension
         run: npm ci
 
-      - name: Build, test, publish CidDock.exe & compile Inno Setup installer
+      - name: Build lightweight framework-dependent installer (~25 MB)
+        shell: pwsh
+        run: |
+          .\scripts\build-release.ps1 -FrameworkDependent -UpdateRootExe:$false -SkipTests
+
+      - name: Build, test, publish self-contained CidDock.exe & compile full installer
         shell: pwsh
         run: |
           .\scripts\build-release.ps1 -SelfContained -UpdateRootExe:$false
 
-      - name: Package browser extension zip
+      - name: Package browser extension zip & compute unified SHA256SUMS
         shell: pwsh
         run: |
           $stage = Join-Path $env:RUNNER_TEMP "ciddock-ext-stage"
@@ -53,8 +58,14 @@ jobs:
           $zipPath = "dist\CidDock-Extension.zip"
           if (Test-Path $zipPath) { Remove-Item $zipPath -Force }
           Compress-Archive -Path "$stage\*" -DestinationPath $zipPath -CompressionLevel Optimal
-          $hash = (Get-FileHash $zipPath -Algorithm SHA256).Hash.ToLowerInvariant()
-          Add-Content dist\SHA256SUMS.txt "$hash  CidDock-Extension.zip" -Encoding UTF8
+
+          $setups = Get-ChildItem installer\Output\CidDock-Setup-*.exe | Sort-Object Name | Select-Object -ExpandProperty FullName
+          $allFiles = @("dist\publish\CidDock.exe") + $setups + @($zipPath)
+          $hashes = $allFiles | ForEach-Object {
+            "$((Get-FileHash $_ -Algorithm SHA256).Hash.ToLowerInvariant())  $(Split-Path $_ -Leaf)"
+          }
+          Set-Content dist\SHA256SUMS.txt $hashes -Encoding UTF8
+          Get-Content dist\SHA256SUMS.txt
 
       - name: Optional Authenticode signing (when repository secrets are configured)
         if: env.HAS_SIGNING_CERT == 'true'
@@ -72,10 +83,13 @@ jobs:
             if ($LASTEXITCODE -ne 0) { throw "Failed signing CidDock.exe" }
             & "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" installer\CidDock.iss
             if ($LASTEXITCODE -ne 0) { throw "Failed rebuilding installer after exe signing" }
-            $setup = Get-ChildItem installer\Output\CidDock-Setup-*.exe | Select-Object -First 1 -ExpandProperty FullName
-            & $signtool sign /f $pfx /p $env:CERT_PWD /fd SHA256 /td SHA256 /tr http://timestamp.digicert.com $setup
-            if ($LASTEXITCODE -ne 0) { throw "Failed signing installer" }
-            $hashes = @("dist\publish\CidDock.exe", $setup, "dist\CidDock-Extension.zip") | ForEach-Object {
+            $setups = Get-ChildItem installer\Output\CidDock-Setup-*.exe | Sort-Object Name | Select-Object -ExpandProperty FullName
+            foreach ($s in $setups) {
+              & $signtool sign /f $pfx /p $env:CERT_PWD /fd SHA256 /td SHA256 /tr http://timestamp.digicert.com $s
+              if ($LASTEXITCODE -ne 0) { throw "Failed signing $s" }
+            }
+            $allFiles = @("dist\publish\CidDock.exe") + $setups + @("dist\CidDock-Extension.zip")
+            $hashes = $allFiles | ForEach-Object {
               "$((Get-FileHash $_ -Algorithm SHA256).Hash.ToLowerInvariant())  $(Split-Path $_ -Leaf)"
             }
             Set-Content dist\SHA256SUMS.txt $hashes -Encoding UTF8
@@ -100,6 +114,6 @@ jobs:
         shell: pwsh
         run: |
           $tag = $env:GITHUB_REF_NAME
-          $setup = Get-ChildItem installer\Output\CidDock-Setup-*.exe | Select-Object -First 1 -ExpandProperty FullName
-          $assets = @("dist\publish\CidDock.exe", $setup, "dist\CidDock-Extension.zip", "dist\SHA256SUMS.txt")
+          $setups = Get-ChildItem installer\Output\CidDock-Setup-*.exe | Sort-Object Name | Select-Object -ExpandProperty FullName
+          $assets = @("dist\publish\CidDock.exe") + $setups + @("dist\CidDock-Extension.zip", "dist\SHA256SUMS.txt")
           gh release create $tag @assets --title "CidDock $tag" --generate-notes

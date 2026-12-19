@@ -2,6 +2,17 @@
 
 本文件记录 CidDock 的重要版本变更。格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)。
 
+## [0.3.0] - 2026-12-20
+
+### 新增特性
+- **开箱即用公共网关池 + 一键并发测速自动选最快**：首次启动默认预置 `dweb.link`、`ipfs.io` 等公共 IPFS 网关，无需私有 Pinata 账号即可直接粘贴 CID 下载；新增「⚡ 测速选最快 / Auto-Pick Fastest」并发匿名探针测速并自动激活延迟最低的可用公共网关。
+- **双安装包自动分发（轻量版 + 全内置版）**：Release 流水线同步产出框架依赖轻量安装包 `CidDock-Setup-0.3.0-win-x64-fd.exe` 与全内置安装包 `CidDock-Setup-0.3.0-win-x64.exe`，并统一写入 `SHA256SUMS.txt`。
+- **Winget 分发准备**：新增 `packaging/winget/README.md` 打包提交指南，支持后续提交至 `microsoft/winget-pkgs`。
+
+### 修复
+- 修复 `SecretStore.CloneConfig` 未拷贝 `Language` 偏好的遗漏。
+- 优化桌面端公共网关状态展示：公开网关不再显示“DPAPI 已加密”，而是如实显示“公开网关 / Public Gateway”。
+
 ## [0.2.1] - 2026-12-20
 
 ### 安全加固

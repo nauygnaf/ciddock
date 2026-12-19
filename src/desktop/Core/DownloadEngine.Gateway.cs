@@ -13,6 +13,86 @@ namespace CidDock.Core;
 
 public sealed partial class DownloadEngine
 {
+    private const string CanonicalProbeCid = "bafkreihdwdcefgh4dqkjv67uzcmw7ojee6xedzdetojuzjevtenxquvyku";
+
+    /// <summary>
+    /// Concurrently benchmarks built-in and user-configured public (AuthMode.None) gateways
+    /// using an anonymous HEAD probe against the canonical empty raw block CID.
+    /// Optionally activates the fastest reachable gateway so users without a private gateway
+    /// get an out-of-the-box optimal experience.
+    /// </summary>
+    public async Task<PublicGatewayBenchmarkResult> BenchmarkPublicGatewaysAsync(
+        bool autoSelectFastest = true,
+        CancellationToken ct = default)
+    {
+        var candidates = new List<(string Id, string Name, string BaseUrl)>();
+        var seenUrls = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        foreach (var gw in _store.GetSafeConfig().Gateways)
+        {
+            if (string.Equals(gw.AuthMode, nameof(AuthMode.None), StringComparison.OrdinalIgnoreCase) &&
+                !string.IsNullOrWhiteSpace(gw.BaseUrl))
+            {
+                var norm = SecretStore.NormalizeGatewayUrl(gw.BaseUrl);
+                if (seenUrls.Add(norm))
+                    candidates.Add((gw.Id, gw.Name, norm));
+            }
+        }
+
+        foreach (var builtIn in SecretStore.BuiltInPublicGateways)
+        {
+            var norm = SecretStore.NormalizeGatewayUrl(builtIn.BaseUrl);
+            if (seenUrls.Add(norm))
+                candidates.Add((builtIn.Id, builtIn.Name, norm));
+        }
+
+        var probeTasks = candidates.Select(async c =>
+        {
+            var snap = new GatewaySnapshot(c.Id, c.Name, c.BaseUrl, AuthMode.None, "", "");
+            var sw = Stopwatch.StartNew();
+            try
+            {
+                var probeUri = BuildCleanUri(snap, CanonicalProbeCid, null);
+                using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                timeoutCts.CancelAfter(TimeSpan.FromSeconds(8));
+
+                using var resp = await SendWithSameOriginRedirectsAsync(
+                    uri => BuildRequest(HttpMethod.Head, uri, snap, null),
+                    probeUri,
+                    timeoutCts.Token);
+                sw.Stop();
+                var code = (int)resp.StatusCode;
+                var ok = code is >= 200 and < 400;
+                return new PublicGatewayProbeResult(c.Id, c.Name, c.BaseUrl, ok, code, sw.ElapsedMilliseconds);
+            }
+            catch
+            {
+                sw.Stop();
+                return new PublicGatewayProbeResult(c.Id, c.Name, c.BaseUrl, false, 0, sw.ElapsedMilliseconds);
+            }
+        }).ToArray();
+
+        var results = (await Task.WhenAll(probeTasks))
+            .OrderByDescending(r => r.Ok)
+            .ThenBy(r => r.LatencyMs)
+            .ToList();
+
+        var fastest = results.FirstOrDefault(r => r.Ok);
+        SafeConfigDto? updatedCfg = null;
+        if (autoSelectFastest && fastest is not null)
+        {
+            updatedCfg = _store.EnsurePublicGatewayAndActivate(fastest.Id, fastest.Name, fastest.BaseUrl);
+            _logger?.Info("Benchmark", $"公共网关测速完成，已自动选用最快网关 {fastest.Name} ({fastest.LatencyMs} ms)");
+        }
+
+        return new PublicGatewayBenchmarkResult(
+            results,
+            fastest?.Id,
+            fastest?.Name,
+            fastest?.LatencyMs ?? 0,
+            updatedCfg);
+    }
+
     public async Task<GatewayTestResult> TestGatewayAsync(TestGatewayRequest? reqInput, CancellationToken ct = default)
     {
         GatewayProfile? saved = !string.IsNullOrWhiteSpace(reqInput?.Id)

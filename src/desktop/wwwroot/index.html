@@ -210,6 +210,7 @@
             <p data-i18n="gw.desc">Windows DPAPI 当前用户绑定加密 · HTTP 请求头鉴权 · 跨源重定向拦截</p>
           </div>
           <div class="section-actions">
+            <button class="btn btn-subtle btn-sm" id="benchmarkPublicBtn" data-i18n="gw.benchmarkBtn" data-i18n-title="gw.benchmarkTitle" title="并发测试内置公共 IPFS 网关延迟并自动选中最快节点">⚡ 测速选最快</button>
             <button class="btn btn-subtle btn-sm" id="exportDiagBtn" data-i18n="gw.exportDiag" data-i18n-title="gw.exportDiagTitle" title="导出脱敏日志、配置与环境版本用于排错">导出诊断包</button>
             <button class="btn btn-accent btn-sm" id="addGatewayBtn" data-i18n="gw.addBtn">+ 新增网关</button>
           </div>
@@ -218,6 +219,7 @@
         <div class="gateway-grid">
           <div class="gateway-side">
             <div class="gateway-list" id="gatewayList"></div>
+            <div class="bench-box hidden" id="benchmarkResults"></div>
             <div class="sec-summary">
               <div class="sec-item"><span class="sec-dot"></span><span data-i18n="gw.sec1">DPAPI CurrentUser 账户级静态加密</span></div>
               <div class="sec-item"><span class="sec-dot"></span><span data-i18n="gw.sec2">默认 Header 鉴权 · URL 零密钥泄露</span></div>

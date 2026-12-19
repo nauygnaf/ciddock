@@ -265,6 +265,50 @@ html, body {
   gap: 8px;
 }
 
+.bench-box {
+  margin-top: 10px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  font-size: 11.5px;
+}
+
+.bench-title {
+  font-size: 10.5px;
+  font-weight: 700;
+  color: var(--muted);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  margin-bottom: 2px;
+}
+
+.bench-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  color: var(--text-2);
+}
+
+.bench-row strong {
+  font-family: Consolas, monospace;
+  font-size: 11px;
+  color: var(--ok);
+}
+
+.bench-row.best {
+  color: var(--ink);
+  font-weight: 600;
+}
+
+.bench-row.fail strong {
+  color: var(--danger);
+}
+
 .pref-card-label {
   font-size: 11.5px;
   font-weight: 600;

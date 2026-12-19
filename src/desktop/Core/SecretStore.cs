@@ -560,6 +560,49 @@ public sealed class SecretStore
         return null;
     }
 
+    public static IReadOnlyList<(string Id, string Name, string BaseUrl)> BuiltInPublicGateways { get; } = new[]
+    {
+        ("public-dweb", "dweb.link (Public)", "https://dweb.link"),
+        ("public-ipfs-io", "ipfs.io (Public)", "https://ipfs.io"),
+        ("public-w3s", "w3s.link (Public)", "https://w3s.link"),
+        ("public-4everland", "4everland.io (Public)", "https://4everland.io")
+    };
+
+    public SafeConfigDto EnsurePublicGatewayAndActivate(string id, string name, string baseUrl)
+    {
+        var normalized = NormalizeGatewayUrl(baseUrl);
+        lock (_sync)
+        {
+            PersistLocked(cfg =>
+            {
+                var existing = cfg.Gateways.FirstOrDefault(g =>
+                    string.Equals(g.Id, id, StringComparison.OrdinalIgnoreCase) ||
+                    (g.AuthMode == AuthMode.None && string.Equals(g.BaseUrl, normalized, StringComparison.OrdinalIgnoreCase)));
+                if (existing is null)
+                {
+                    existing = new GatewayProfile
+                    {
+                        Id = string.IsNullOrWhiteSpace(id) ? Guid.NewGuid().ToString("N")[..10] : id,
+                        Name = name,
+                        BaseUrl = normalized,
+                        AuthMode = AuthMode.None,
+                        CustomHeaderName = "",
+                        EncryptedToken = ""
+                    };
+                    cfg.Gateways.Add(existing);
+                }
+                else
+                {
+                    existing.BaseUrl = normalized;
+                    if (string.IsNullOrWhiteSpace(existing.Name)) existing.Name = name;
+                }
+                cfg.ActiveGatewayId = existing.Id;
+                return true;
+            });
+            return GetSafeConfig();
+        }
+    }
+
     private static VaultConfig CreateDefaultConfig()
     {
         var fresh = new VaultConfig
@@ -568,7 +611,20 @@ public sealed class SecretStore
             DownloadDir = GetDefaultDownloadDir(),
             ParallelWorkers = 8,
             Theme = "ikb",
-            Gateways = new List<GatewayProfile> { CreateDefaultGateway() }
+            Gateways = new List<GatewayProfile>
+            {
+                CreateDefaultPublicGateway(),
+                new()
+                {
+                    Id = "public-ipfs-io",
+                    Name = "ipfs.io (Public)",
+                    BaseUrl = "https://ipfs.io",
+                    AuthMode = AuthMode.None,
+                    CustomHeaderName = "",
+                    EncryptedToken = ""
+                },
+                CreateDefaultPrivateGatewayTemplate()
+            }
         };
         fresh.ActiveGatewayId = fresh.Gateways[0].Id;
         return fresh;
@@ -582,6 +638,7 @@ public sealed class SecretStore
         ParallelWorkers = src.ParallelWorkers,
         MaxSpeedBytesPerSec = src.MaxSpeedBytesPerSec,
         Theme = src.Theme,
+        Language = src.Language,
         Gateways = src.Gateways.Select(g => g.Clone()).ToList(),
         History = src.History.Select(h => h.Clone()).ToList()
     };
@@ -612,10 +669,22 @@ public sealed class SecretStore
             cfg.History.RemoveRange(MaxHistoryCount, cfg.History.Count - MaxHistoryCount);
     }
 
-    private static GatewayProfile CreateDefaultGateway() => new()
+    private static GatewayProfile CreateDefaultGateway() => CreateDefaultPublicGateway();
+
+    private static GatewayProfile CreateDefaultPublicGateway() => new()
+    {
+        Id = "public-dweb",
+        Name = "dweb.link (Public)",
+        BaseUrl = "https://dweb.link",
+        AuthMode = AuthMode.None,
+        CustomHeaderName = "",
+        EncryptedToken = ""
+    };
+
+    private static GatewayProfile CreateDefaultPrivateGatewayTemplate() => new()
     {
         Id = "default-pinata",
-        Name = "Pinata 专属网关",
+        Name = "Pinata Dedicated",
         BaseUrl = "",
         AuthMode = AuthMode.PinataHeader,
         CustomHeaderName = "x-pinata-gateway-token",

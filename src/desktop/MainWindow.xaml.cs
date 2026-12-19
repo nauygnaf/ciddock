@@ -436,6 +436,7 @@ public partial class MainWindow : Window
                 "gateway.setActive" => new { config = _store.SetActiveGateway(GetStr(payload, "id")) },
                 "gateway.delete" => new { config = _store.DeleteGateway(GetStr(payload, "id")) },
                 "gateway.test" => await HandleTestGatewayAsync(payload),
+                "gateway.benchmarkPublic" => await _engine.BenchmarkPublicGatewaysAsync(autoSelectFastest: true),
                 "prefs.update" => HandleUpdatePrefs(payload),
                 "history.clear" => new { config = _store.ClearHistory() },
                 // 未知 action 必须让前端 reject，而不是返回 ok=true + { error } 被静默忽略。

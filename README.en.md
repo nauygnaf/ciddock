@@ -32,12 +32,12 @@ Many resources are shared as a bare IPFS **CID** (`Qm...` / `bafy...`). Public g
 
 ## Features
 
-- **8-way segmented downloads + resume** — survives network drops and app restarts (`.part` + `.part.json`).
-- **UnixFS directory download** — recursively expands folder CIDs and preserves the directory tree.
-- **Browser extension** — click the toolbar icon to extract every CID on the current page, then batch-download.
-- **Header-based auth** — `x-pinata-gateway-token`, `Authorization: Bearer` or a custom header.
-- **Magic-byte sniffing** — restores missing extensions (`.mp4`, `.pdf`, `.zip`, `.png`, …).
-- **Global rate limit, pause / resume, IPNS resolution, sanitized diagnostics export.**
+- **Out-of-the-box public gateways + auto-benchmark** — comes ready with built-in public IPFS gateways (`dweb.link`, `ipfs.io`, `w3s.link`, `4everland.io`) and one-click parallel latency benchmarking to pick the fastest node; also supports private gateways (Pinata, Filebase, self-hosted Kubo).
+- **8-way segmented downloads + crash-safe resume** — flushes data to disk before persisting `.part.json` checkpoints, with adaptive HTTP 429 concurrency backoff.
+- **UnixFS directory download** — recursively expands single or batch-pasted folder CIDs and preserves the directory tree.
+- **CIDv1 `raw` block verification** — streaming SHA-256 / identity integrity check before atomic commit (full CARv1 DAG verification roadmap in `docs/RFC-TRUSTLESS-V1.md`).
+- **Zero-leak header auth** — desktop uses Windows DPAPI + same-origin redirect guards; MV3 extension uses host-scoped `declarativeNetRequest` session rules so tokens never leak on cross-origin 3xx redirects.
+- **Bilingual EN / ZH UI, magic-byte sniffing, global rate limit, IPNS resolution, and scrubbed diagnostics export.**
 
 ## Install
 
@@ -45,7 +45,8 @@ From [Releases](https://github.com/nauygnaf/ciddock/releases/latest):
 
 | File | Description |
 |---|---|
-| `CidDock-Setup-x.x.x-win-x64.exe` | Installer (recommended), self-contained runtime |
+| `CidDock-Setup-x.x.x-win-x64-fd.exe` | Lightweight installer (~20 MB, requires .NET 8 Desktop Runtime — recommended if already installed) |
+| `CidDock-Setup-x.x.x-win-x64.exe` | Full self-contained installer (bundled runtime, zero prerequisites) |
 | `CidDock.exe` | Portable single-file executable |
 | `CidDock-Extension.zip` | Browser extension — unzip, open `chrome://extensions` / `edge://extensions`, enable *Developer mode*, *Load unpacked* |
 | `SHA256SUMS.txt` | Checksums |
