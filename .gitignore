@@ -1,0 +1,17 @@
+bin/
+obj/
+dist/
+installer/Output/
+node_modules/
+coverage/
+logs/
+CidDock.exe
+*.part
+*.part.json
+*.user
+*.suo
+.vs/
+vault.json
+config.json
+.env
+*.local

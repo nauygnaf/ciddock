@@ -1,0 +1,107 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="ikb">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>CidDock</title>
+  <link rel="stylesheet" href="popup.css" />
+</head>
+<body>
+  <div class="popup-root">
+    <!-- Swiss 2px Chrome Header -->
+    <header class="header">
+      <div class="brand">
+        <span class="brand-mark" aria-hidden="true">
+          <svg viewBox="0 0 24 24" fill="none">
+            <polygon points="12,3 20,7.6 20,16.4 12,21 4,16.4 4,7.6" stroke="currentColor" stroke-width="1.8" stroke-linejoin="miter" />
+            <path d="M12 8.2V15.5M12 15.5L8.9 12.5M12 15.5L15.1 12.5" stroke="currentColor" stroke-width="1.8" stroke-linecap="square" />
+          </svg>
+        </span>
+        <div>
+          <div class="brand-row">
+            <span class="brand-title">CidDock</span>
+            <span class="mono-badge">MV3</span>
+          </div>
+          <div class="brand-sub" id="gatewaySub" data-i18n="popup.loadingVault">正在读取加密库…</div>
+        </div>
+      </div>
+
+      <div class="header-right">
+        <button class="lang-btn" id="langToggleBtn" type="button" title="Switch to English">EN</button>
+
+        <div class="swatch-strip" id="themeSwitcher" data-i18n-title="theme.title" title="切换配色主题">
+          <button class="sw" data-theme-set="ikb" data-i18n-title="theme.ikb" title="克莱因蓝"><span style="background:#002FA7"></span></button>
+          <button class="sw" data-theme-set="midnight-ink" data-i18n-title="theme.midnight" title="午夜墨"><span style="background:#1c1917;box-shadow:inset 0 0 0 1.5px #d4a04a"></span></button>
+          <button class="sw" data-theme-set="ink-classic" data-i18n-title="theme.paper" title="墨水经典"><span style="background:#f1efea;box-shadow:inset 0 0 0 1.5px #111"></span></button>
+          <button class="sw" data-theme-set="safety-orange" data-i18n-title="theme.orange" title="安全橙"><span style="background:#FF6B35"></span></button>
+        </div>
+
+        <button class="icon-btn" id="rescanBtn" data-i18n-title="popup.rescanTitle" title="重新扫描当前网页">
+          <svg viewBox="0 0 18 18" fill="none">
+            <path d="M14.5 9A5.5 5.5 0 1 1 13 5.2M13 2.5v2.8h-2.8" stroke="currentColor" stroke-width="1.5" stroke-linecap="square" />
+          </svg>
+        </button>
+        <button class="icon-btn" id="openOptionsBtn" data-i18n-title="popup.optionsTitle" title="网关与安全设置">
+          <svg viewBox="0 0 18 18" fill="none">
+            <path d="M9 2.2 14.4 4.7v3.9c0 3.3-2.3 6-5.4 6.9-3.1-.9-5.4-3.6-5.4-6.9V4.7L9 2.2Z" stroke="currentColor" stroke-width="1.5" />
+            <path d="M6.8 9.1 8.3 10.6l2.9-3.1" stroke="currentColor" stroke-width="1.5" stroke-linecap="square" />
+          </svg>
+        </button>
+      </div>
+    </header>
+
+    <!-- Banners -->
+    <div class="banner accent-block hidden" id="needSetupBanner">
+      <div class="banner-text" data-i18n="popup.needSetupText">先填写专属网关与密钥，即可一键安全下载。</div>
+      <button class="btn btn-inverse btn-xs" id="goOptionsBtn" data-i18n="popup.goOptionsBtn">去配置 →</button>
+    </div>
+
+    <form class="banner lock hidden" id="unlockBanner">
+      <div class="lock-row">
+        <input type="password" id="unlockInput" data-i18n-placeholder="popup.unlockPlaceholder" placeholder="输入主密码以解锁 AES-256-GCM 密钥库…" autocomplete="off" />
+        <button type="submit" class="btn btn-accent btn-xs" data-i18n="popup.unlockBtn">解锁</button>
+      </div>
+      <div class="lock-err hidden" id="unlockError"></div>
+    </form>
+
+    <!-- Search & Probe -->
+    <div class="toolbar">
+      <div class="search-box">
+        <span class="search-kicker">FILTER</span>
+        <input id="searchInput" type="text" data-i18n-placeholder="popup.searchPlaceholder" placeholder="按文件名或 CID 筛选…" />
+      </div>
+      <button class="btn btn-outline btn-xs" id="probeAllBtn" data-i18n="popup.probeBtn" data-i18n-title="popup.probeBtnTitle" title="仅拉取 64 字节探测真实扩展名与文件大小">探测元数据</button>
+    </div>
+
+    <!-- Select All & Batch Download -->
+    <div class="select-bar">
+      <label class="checkbox-label">
+        <input type="checkbox" id="selectAllCheckbox" />
+        <span id="captureCountLabel">CAPTURED · 0</span>
+      </label>
+      <button class="btn btn-accent btn-xs" id="batchDownloadBtn" disabled>下载所选 (0) →</button>
+    </div>
+
+    <!-- Captured List -->
+    <main class="item-list" id="itemList"></main>
+
+    <!-- Empty State -->
+    <div class="empty-state hidden" id="emptyState">
+      <div class="empty-title" data-i18n="popup.emptyTitle">当前页面未捕获到 IPFS CID</div>
+      <div class="empty-desc" data-i18n="popup.emptyDesc">自动识别 /ipfs/ 链接、ipfs://、子域名网关与正文中的裸 CIDv0 / CIDv1。</div>
+    </div>
+
+    <!-- Footer -->
+    <footer class="footer">
+      <span class="footer-sec">
+        <span class="sq" id="footerDot"></span>
+        <span data-i18n="popup.footerSec">请求头传密钥 · 下载记录不留密钥</span>
+      </span>
+      <button class="link-btn hidden" id="lockNowBtn" data-i18n="popup.lockNow">立即锁定</button>
+    </footer>
+  </div>
+
+  <div class="toast hidden" id="toast"></div>
+  <script type="module" src="popup.js"></script>
+</body>
+</html>

@@ -1,0 +1,96 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>CidDock — 浏览器插件捕获演示页</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      background: #fafaf8;
+      color: #0a0a0a;
+      font-family: 'Inter', 'Segoe UI Variable Text', 'Microsoft YaHei UI', sans-serif;
+      padding: 44px 28px;
+      line-height: 1.6;
+    }
+    .wrap { max-width: 880px; margin: 0 auto; display: flex; flex-direction: column; gap: 26px; }
+    header { padding-bottom: 18px; border-bottom: 2px solid #0a0a0a; }
+    .kicker { font-family: Consolas, monospace; font-size: 11px; font-weight: 700; letter-spacing: 0.1em; color: #002FA7; }
+    h1 { font-size: 28px; font-weight: 300; margin-top: 4px; }
+    header p { color: #525252; font-size: 13.5px; margin-top: 6px; }
+    .card {
+      background: #f0f0ee;
+      padding: 20px 22px;
+    }
+    .card h3 { font-size: 15px; font-weight: 700; margin-bottom: 14px; }
+    table { width: 100%; border-collapse: collapse; font-size: 13px; background: #fafaf8; }
+    th { background: #0a0a0a; color: #fafaf8; text-align: left; padding: 10px 12px; font-weight: 600; }
+    td { padding: 11px 12px; border-bottom: 1px solid #e2e2df; }
+    code { font-family: Consolas, monospace; color: #002FA7; font-size: 12px; }
+    a { color: #002FA7; font-weight: 600; text-decoration: none; }
+    a:hover { text-decoration: underline; }
+    button {
+      padding: 9px 16px;
+      border: none;
+      background: #002FA7;
+      color: #ffffff;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    button:hover { opacity: 0.9; }
+    button:disabled { opacity: 0.45; cursor: not-allowed; }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <header>
+      <div class="kicker">CIDDOCK / BROWSER EXTENSION TESTBENCH</div>
+      <h1>网页 CID 自动捕获演示页</h1>
+      <p>加载扩展后打开此页，点击浏览器右上角 CidDock 图标，即可验证自动捕获与智能文件名推断效果。</p>
+    </header>
+
+    <div class="card">
+      <h3>01 / 资源表格（表格标题 + 裸 CID / 路径 / ipfs:// 识别）</h3>
+      <table>
+        <thead>
+          <tr><th>资源名称</th><th>IPFS CID / 链接</th></tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td>IPFS 白皮书原版文档.pdf</td>
+            <td><code>QmR7GSQM93Cx5eAg6a6yRzNde1FQv7uL6X1o4k7zrJa3LX</code></td>
+          </tr>
+          <tr>
+            <td>极光延时摄影样片 4K.mp4</td>
+            <td><a href="https://ipfs.io/ipfs/bafybeigdyrzt5sfp7udm7hu76uh7y26nf3efuylqabf3oclgtqy55fbzdi/aurora_4k_demo.mp4">点击下载</a></td>
+          </tr>
+          <tr>
+            <td>前端设计规范组件包.zip</td>
+            <td><a href="ipfs://bafkreihdwdcefgh4dqkjv67uzcmw7ojee6xedzdetojuzjevtenxquvyku?filename=design-kit-v2.zip">获取直链</a></td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+
+    <div class="card" id="dynamicZone">
+      <h3>02 / 动态异步加载测试（按需扫描 + 一键重扫）</h3>
+      <p style="margin-bottom:14px;color:#525252;font-size:13px;">CidDock 采用极简按需扫描模型（不向网页常驻注入脚本）。点击下方按钮模拟网页异步加载出一条新 IPFS 资源后，再次点击工具栏 CidDock 图标（或弹窗右上角「重新扫描」按钮）即可捕获新增资源。</p>
+      <button id="spawnBtn">+ 模拟异步注入新 CID</button>
+    </div>
+  </div>
+
+  <script>
+    document.getElementById('spawnBtn').addEventListener('click', () => {
+      const box = document.createElement('div');
+      box.style.marginTop = '14px';
+      box.style.padding = '14px 16px';
+      box.style.background = '#fafaf8';
+      box.style.borderLeft = '3px solid #002FA7';
+      box.innerHTML = '<h4 style="margin-bottom:4px;">动态加载的演示归档包</h4><code>bafybeiemxf5abjwjbikoz4mc3a3dla6ual3jsgpdr4cjr3oz3evfyavhwq</code>';
+      document.getElementById('dynamicZone').appendChild(box);
+      document.getElementById('spawnBtn').disabled = true;
+      document.getElementById('spawnBtn').textContent = '已注入新资源';
+    });
+  </script>
+</body>
+</html>

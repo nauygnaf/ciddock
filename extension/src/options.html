@@ -1,0 +1,122 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="ikb">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>CidDock — 网关安全库</title>
+  <link rel="stylesheet" href="options.css" />
+</head>
+<body>
+  <div class="page">
+    <header class="hero">
+      <div class="hero-left">
+        <div class="kicker">CIDDOCK / EXTENSION VAULT</div>
+        <h1 data-i18n="opt.heading">网关与密钥安全库</h1>
+        <p data-i18n="opt.subheading">配置你的私有 IPFS 专属网关与密钥，长期保持状态，下载历史与网页脚本零接触。</p>
+      </div>
+      <div class="hero-controls">
+        <button class="lang-btn" id="langToggleBtn" type="button" title="Switch to English">EN</button>
+        <div class="swatch-strip" id="themeSwitcher" data-i18n-title="theme.title" title="切换配色主题">
+          <button class="sw" data-theme-set="ikb" data-i18n-title="theme.ikb" title="克莱因蓝"><span style="background:#002FA7"></span></button>
+          <button class="sw" data-theme-set="midnight-ink" data-i18n-title="theme.midnight" title="午夜墨"><span style="background:#1c1917;box-shadow:inset 0 0 0 1.5px #d4a04a"></span></button>
+          <button class="sw" data-theme-set="ink-classic" data-i18n-title="theme.paper" title="墨水经典"><span style="background:#f1efea;box-shadow:inset 0 0 0 1.5px #111"></span></button>
+          <button class="sw" data-theme-set="safety-orange" data-i18n-title="theme.orange" title="安全橙"><span style="background:#FF6B35"></span></button>
+        </div>
+      </div>
+    </header>
+
+    <section class="sec-grid">
+      <div class="sec-pill">
+        <span class="sec-num">01 / HOST SCOPE</span>
+        <strong data-i18n="opt.sec1Title">仅授权单一网关域名</strong>
+        <span data-i18n="opt.sec1Desc">最小权限边界，密钥绝不会发往除你专属网关外的任何网站。</span>
+      </div>
+      <div class="sec-pill">
+        <span class="sec-num">02 / HEADER AUTH</span>
+        <strong data-i18n="opt.sec2Title">下载记录不留密钥</strong>
+        <span data-i18n="opt.sec2Desc">通过请求头悄悄传递密钥，按 Ctrl+J 复制下载链接绝不会泄露 Token。</span>
+      </div>
+      <div class="sec-pill">
+        <span class="sec-num">03 / STORAGE</span>
+        <strong data-i18n="opt.sec3Title">沙箱隔离 · 可选主密码真加密</strong>
+        <span data-i18n="opt.sec3Desc">默认保存在扩展私有沙箱（网页不可读）；开启主密码后采用 PBKDF2 + AES-256-GCM 静态加密，密钥不落盘。</span>
+      </div>
+    </section>
+
+    <form class="card" id="settingsForm">
+      <div class="import-box">
+        <div class="import-head">
+          <span class="import-kicker" data-i18n="opt.importKicker">QUICK IMPORT · 手里只有一条完整网关链接？</span>
+          <button type="button" class="text-link-btn" id="toggleImportBtn" data-i18n="opt.importToggle">从完整链接自动拆分填入</button>
+        </div>
+        <div class="import-bar hidden" id="importBar">
+          <input id="importLinkInput" type="text" data-i18n-placeholder="opt.importPlaceholder" placeholder="粘贴如 https://xxx.mypinata.cloud/ipfs/bafy...?pinataGatewayToken=..." />
+          <button type="button" class="btn btn-outline btn-sm" id="applyImportBtn" data-i18n="opt.importApply">解析填入</button>
+        </div>
+      </div>
+
+      <div class="field">
+        <label for="gwName" data-i18n="opt.gwNameLabel">网关名称</label>
+        <input id="gwName" type="text" data-i18n-placeholder="opt.gwNamePlaceholder" placeholder="例如：Pinata 专属网关" required />
+      </div>
+
+      <div class="field">
+        <label for="gwUrl" data-i18n="opt.gwUrlLabel">专属网关域名（Base URL）</label>
+        <input id="gwUrl" type="text" placeholder="https://your-gateway.mypinata.cloud" required />
+        <div class="hint" data-i18n="opt.gwUrlHint">保存时浏览器将弹窗请求「仅访问该域名」的最小权限，点击允许即可。</div>
+      </div>
+
+      <div class="field-row">
+        <div class="field">
+          <label for="authMode" data-i18n="opt.authModeLabel">鉴权协议</label>
+          <select id="authMode">
+            <option value="PinataHeader" data-i18n="opt.authPinata">Pinata Header（推荐 · x-pinata-gateway-token）</option>
+            <option value="BearerHeader" data-i18n="opt.authBearer">Bearer Token（Authorization: Bearer）</option>
+            <option value="CustomHeader" data-i18n="opt.authCustom">自定义 HTTP Header</option>
+            <option value="None" data-i18n="opt.authNone">公开网关（无需密钥）</option>
+          </select>
+        </div>
+        <div class="field hidden" id="customHeaderField">
+          <label for="customHeaderName" data-i18n="opt.customHeaderLabel">自定义 Header 键名</label>
+          <input id="customHeaderName" type="text" placeholder="x-api-key" />
+        </div>
+      </div>
+
+      <div class="field" id="tokenField">
+        <div class="label-row">
+          <label for="gwToken" data-i18n="opt.tokenLabel">Gateway Token / 密钥</label>
+          <span class="status-chip" id="tokenChip" data-i18n="opt.tokenChipUnset">未配置密钥</span>
+        </div>
+        <input id="gwToken" type="password" autocomplete="off" data-i18n-placeholder="opt.tokenPlaceholder" placeholder="粘贴你的网关密钥（已保存且无需修改可留空）" />
+      </div>
+
+      <div class="toggle-box">
+        <label class="toggle-label">
+          <input type="checkbox" id="passphraseMode" />
+          <div>
+            <strong data-i18n="opt.passphraseTitle">启用主密码静态强加密（PBKDF2 60万次 + AES-256-GCM，推荐共享或敏感设备）</strong>
+            <div class="hint" data-i18n="opt.passphraseHint">不勾选：仅使用扩展沙箱隔离保存（重启浏览器自动保持，但密钥与密文同在本地配置目录，无法抵御读取浏览器目录的本机恶意软件）；勾选：密钥永不落盘，重启浏览器需输主密码解锁一次。</div>
+          </div>
+        </label>
+      </div>
+
+      <div class="field hidden" id="passphraseField">
+        <label for="passphraseInput" data-i18n="opt.passphraseLabel">设置主密码（至少 6 位）</label>
+        <input id="passphraseInput" type="password" autocomplete="new-password" data-i18n-placeholder="opt.passphrasePlaceholder" placeholder="输入主密码以加密密钥库" />
+      </div>
+
+      <div class="actions">
+        <div class="actions-left">
+          <button type="button" class="btn btn-outline" id="testBtn" data-i18n="opt.testBtn">测试连通性</button>
+          <button type="button" class="btn btn-danger" id="clearTokenBtn" data-i18n="opt.clearTokenBtn">清除已存密钥</button>
+        </div>
+        <button type="submit" class="btn btn-accent" id="saveBtn" data-i18n="opt.saveBtn">授权域名并加密保存 →</button>
+      </div>
+
+      <div class="msg-box hidden" id="msgBox"></div>
+    </form>
+  </div>
+
+  <script type="module" src="options.js"></script>
+</body>
+</html>

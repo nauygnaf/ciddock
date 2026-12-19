@@ -1,0 +1,17 @@
+{
+  "name": "ciddock-extension",
+  "version": "0.2.0",
+  "private": true,
+  "type": "module",
+  "description": "CidDock Chrome/Edge MV3 extension test harness",
+  "scripts": {
+    "test": "node --experimental-vm-modules node_modules/jest/bin/jest.js"
+  },
+  "jest": {
+    "testEnvironment": "node",
+    "transform": {}
+  },
+  "devDependencies": {
+    "jest": "^29.7.0"
+  }
+}

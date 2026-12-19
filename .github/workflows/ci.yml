@@ -1,0 +1,64 @@
+name: CidDock CI
+
+on:
+  push:
+    branches: [ main, master ]
+  pull_request:
+    branches: [ main, master ]
+
+jobs:
+  build-and-test:
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup .NET 8 SDK
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+
+      - name: Build desktop solution (-warnaserror)
+        run: dotnet build CidDock.sln -c Release -warnaserror
+
+      - name: Run xUnit tests
+        run: dotnet test CidDock.sln -c Release --no-build --verbosity normal
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: 'npm'
+          cache-dependency-path: extension/package-lock.json
+
+      - name: Install extension test dependencies
+        working-directory: extension
+        run: npm ci
+
+      - name: Run Jest extension tests
+        working-directory: extension
+        run: npm test
+
+      - name: Secret leak static check
+        shell: pwsh
+        run: |
+          $patterns = @(
+            'pinata_api_key\s*[:=]\s*["''][A-Za-z0-9]{16,}',
+            'eyJhbGciOi[A-Za-z0-9_-]{20,}\.[A-Za-z0-9_-]{20,}',
+            'pinataGatewayToken=(?!\$\{|"|\s*\+|<\w+>)[A-Za-z0-9._-]{16,}'
+          )
+          $files = Get-ChildItem -Recurse -File -Include *.cs,*.js,*.html,*.json,*.md,*.iss,*.yml |
+            Where-Object { $_.FullName -notmatch '\\(bin|obj|node_modules|\.git)\\' }
+          $hits = @()
+          foreach ($f in $files) {
+            foreach ($p in $patterns) {
+              $m = Select-String -Path $f.FullName -Pattern $p -AllMatches
+              if ($m) { $hits += $m }
+            }
+          }
+          if ($hits.Count -gt 0) {
+            $hits | Format-Table Path, LineNumber, Line
+            throw "Detected potential hardcoded secret or query token leak!"
+          }
+          Write-Host "Secret leak static check passed."

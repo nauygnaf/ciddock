@@ -1,0 +1,382 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="ikb">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta
+    http-equiv="Content-Security-Policy"
+    content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none';"
+  />
+  <title>CidDock</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <!-- 顶部极简标题栏（支持 Win32 原生拖动与双击最大化） -->
+    <header class="titlebar" id="titlebar">
+      <div class="titlebar-brand">
+        <span class="brand-logo" aria-hidden="true">
+          <svg viewBox="0 0 24 24" fill="none">
+            <polygon points="12,2.5 20.5,7.4 20.5,16.6 12,21.5 3.5,16.6 3.5,7.4" stroke="currentColor" stroke-width="1.8" />
+            <path d="M12 7.5v8m0 0-3.2-3.2M12 15.5l3.2-3.2" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" />
+          </svg>
+        </span>
+        <span class="brand-name">CidDock</span>
+        <span class="version-pill" id="appVersionPill">v0.2</span>
+      </div>
+
+      <!-- 宽窗居中导航；窄窗(<=680px)自动流至独立二级栏，绝不挤压竖排换行 -->
+      <nav class="top-tabs" id="topTabs" role="tablist">
+        <button class="top-tab active" data-view="downloads">
+          <span data-i18n="nav.downloads">下载队列</span>
+          <span class="tab-badge hidden" id="activeTaskBadge">0</span>
+        </button>
+        <button class="top-tab" data-view="history">
+          <span data-i18n="nav.history">历史记录</span>
+          <span class="tab-badge muted hidden" id="historyBadge">0</span>
+        </button>
+        <button class="top-tab" data-view="gateways">
+          <span data-i18n="nav.gateways">网关与安全</span>
+        </button>
+      </nav>
+
+      <div class="titlebar-right">
+        <button class="lang-btn" id="langToggleBtn" type="button" title="Switch to English">EN</button>
+
+        <div class="theme-switcher" id="themeSwitcher" role="group" data-i18n-aria="theme.aria" aria-label="切换配色主题">
+          <button class="swatch-btn" data-theme-set="ikb" data-i18n-title="theme.ikb" title="极简工作室 · 克莱因蓝 (IKB)">
+            <span class="swatch-dot" style="background:#0044E5"></span>
+          </button>
+          <button class="swatch-btn" data-theme-set="midnight-ink" data-i18n-title="theme.midnight" title="深邃曜石 · 暗夜蓝 (Obsidian)">
+            <span class="swatch-dot" style="background:#11141C;box-shadow:inset 0 0 0 2px #4F8CFF"></span>
+          </button>
+          <button class="swatch-btn" data-theme-set="ink-classic" data-i18n-title="theme.paper" title="暖纸墨印 · 护眼米白 (Warm Paper)">
+            <span class="swatch-dot" style="background:#F5F1E8;box-shadow:inset 0 0 0 2px #1F1B16"></span>
+          </button>
+          <button class="swatch-btn" data-theme-set="safety-orange" data-i18n-title="theme.orange" title="工业信号橙 (Safety Orange)">
+            <span class="swatch-dot" style="background:#FF5A26"></span>
+          </button>
+        </div>
+
+        <div class="win-controls">
+          <button class="win-btn" id="winMinBtn" data-i18n-aria="win.min" data-i18n-title="win.min" aria-label="最小化" title="最小化">
+            <svg viewBox="0 0 12 12"><path d="M2 6h8" stroke="currentColor" stroke-width="1.3" /></svg>
+          </button>
+          <button class="win-btn" id="winMaxBtn" data-i18n-aria="win.max" data-i18n-title="win.max" aria-label="最大化" title="最大化 / 还原">
+            <svg viewBox="0 0 12 12"><rect x="2.2" y="2.2" width="7.6" height="7.6" fill="none" stroke="currentColor" stroke-width="1.3" /></svg>
+          </button>
+          <button class="win-btn win-close" id="winCloseBtn" data-i18n-aria="win.close" data-i18n-title="win.close" aria-label="关闭" title="关闭（下载中将自动进入系统托盘）">
+            <svg viewBox="0 0 12 12"><path d="M2.5 2.5l7 7M9.5 2.5l-7 7" stroke="currentColor" stroke-width="1.3" /></svg>
+          </button>
+        </div>
+      </div>
+    </header>
+
+    <!-- 主内容滚动区 -->
+    <main class="main-stage">
+      <!-- View 01: 下载队列 -->
+      <section class="view active" id="view-downloads">
+        <!-- 首次未配置网关提示横幅 -->
+        <div class="setup-notice hidden" id="setupBanner">
+          <div class="setup-notice-body">
+            <div class="notice-kicker" data-i18n="setup.kicker">ACTION REQUIRED</div>
+            <div class="notice-title" data-i18n="setup.title">尚未配置专属 IPFS 网关与密钥</div>
+            <div class="notice-desc" data-i18n="setup.desc">密钥通过 Windows DPAPI 当前账户加密落盘，仅经 HTTP 请求头鉴权，绝不暴露于链接与日志。</div>
+          </div>
+          <button class="btn btn-inverse" id="goSetupBtn" data-i18n="setup.btn">立即配置 →</button>
+        </div>
+
+        <!-- 顶部融合区：左侧输入停靠舱 + 右侧实时带宽波形仪表盘 -->
+        <div class="hero-deck">
+          <div class="dock-panel">
+            <div class="dock-head">
+              <span class="dock-label" data-i18n="dock.label">粘贴 CID / IPFS 链接 / IPNS（支持多行批量或文件夹）</span>
+              <span class="detect-badge hidden" id="cidDetectPill">0 CID</span>
+            </div>
+            <textarea
+              id="cidInput"
+              class="cid-input"
+              rows="2"
+              spellcheck="false"
+              data-i18n-placeholder="dock.placeholder"
+              placeholder="Qm... / bafy... / ipfs://... / https://.../ipfs/...（按 Enter 启动下载）"
+            ></textarea>
+            <div class="dock-footer">
+              <div class="dock-specs">
+                <span data-i18n="dock.spec1">HTTP Range 并发</span>
+                <span>·</span>
+                <span data-i18n="dock.spec2">魔数补后缀</span>
+                <span>·</span>
+                <span data-i18n="dock.spec3">断点续传</span>
+              </div>
+              <div class="dock-btns">
+                <button class="btn btn-ghost" id="pasteBtn" data-i18n="dock.paste">粘贴剪贴板</button>
+                <button class="btn btn-accent" id="startDownloadBtn" data-i18n="dock.start">开始下载 →</button>
+              </div>
+            </div>
+          </div>
+
+          <div class="telemetry-card">
+            <div class="tele-head">
+              <div>
+                <div class="tele-kicker" data-i18n="tele.kicker">LIVE THROUGHPUT</div>
+                <div class="tele-speed" id="liveSpeedText">0.0 <small>B/s</small></div>
+              </div>
+              <span class="mini-pill ok" id="teleLimitPill" data-i18n="tele.unlimited">不限速</span>
+            </div>
+            <div class="sparkline-wrap" aria-hidden="true">
+              <svg viewBox="0 0 240 52" preserveAspectRatio="none">
+                <defs>
+                  <linearGradient id="sparkGrad" x1="0" y1="0" x2="0" y2="1">
+                    <stop offset="0%" stop-color="var(--accent)" stop-opacity="0.26" />
+                    <stop offset="100%" stop-color="var(--accent)" stop-opacity="0" />
+                  </linearGradient>
+                </defs>
+                <path id="sparkArea" fill="url(#sparkGrad)" d="" />
+                <path id="sparkLine" fill="none" stroke="var(--accent)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="" />
+              </svg>
+            </div>
+            <div class="tele-foot">
+              <span id="teleWorkersText">空闲 · 0 任务</span>
+              <span id="teleGatewayShort">待配置网关</span>
+            </div>
+          </div>
+        </div>
+
+        <!-- 探测过渡条 -->
+        <div class="enqueue-pending-bar hidden" id="enqueuePendingBar" role="status" aria-live="polite">
+          <span class="spinner-ring accent"></span>
+          <div class="enqueue-pending-text">
+            <strong data-i18n="enqueue.title">正在连接专属网关并探测资源结构…</strong>
+            <span data-i18n="enqueue.sub">自动识别单文件与 UnixFS 多级目录并启动并发下载</span>
+          </div>
+        </div>
+
+        <!-- 队列筛选与批量操作栏 -->
+        <div class="queue-toolbar hidden" id="queueToolbar">
+          <div class="filter-pills" id="filterPills">
+            <button class="filter-pill active" data-filter="all"><span data-i18n="filter.all">全部</span> <em id="cntAll">0</em></button>
+            <button class="filter-pill" data-filter="active"><span data-i18n="filter.active">进行中</span> <em id="cntActive">0</em></button>
+            <button class="filter-pill" data-filter="paused"><span data-i18n="filter.paused">已暂停</span> <em id="cntPaused">0</em></button>
+            <button class="filter-pill" data-filter="done"><span data-i18n="filter.done">已完成</span> <em id="cntDone">0</em></button>
+            <button class="filter-pill hidden" data-filter="failed" id="filterFailedBtn"><span data-i18n="filter.failed">异常</span> <em id="cntFailed">0</em></button>
+          </div>
+          <div class="bulk-actions">
+            <button class="btn btn-subtle btn-sm" id="pauseAllBtn" data-i18n="bulk.pauseAll">全部暂停</button>
+            <button class="btn btn-subtle btn-sm" id="resumeAllBtn" data-i18n="bulk.resumeAll">全部继续</button>
+            <button class="btn btn-ghost btn-sm" id="clearDoneBtn" data-i18n="bulk.clearDone">清理已完成</button>
+          </div>
+        </div>
+
+        <!-- 任务列表 -->
+        <div class="task-list" id="taskList"></div>
+
+        <!-- 空状态 -->
+        <div class="empty-state" id="emptyTasksState">
+          <div class="empty-mark" aria-hidden="true">
+            <svg viewBox="0 0 48 48" fill="none">
+              <polygon points="24,4 41,14 41,34 24,44 7,34 7,14" stroke="currentColor" stroke-width="1.5" />
+              <path d="M24 15v15m0 0-5.5-5.5M24 30l5.5-5.5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" />
+            </svg>
+          </div>
+          <div class="empty-title" data-i18n="empty.title">停靠区空闲，等待新的 CID 任务</div>
+          <div class="empty-sub" data-i18n-html="empty.subHtml">粘贴后直接按 <kbd>Enter</kbd> 启动高速分段下载，目录 CID 将自动分组展开</div>
+        </div>
+      </section>
+
+      <!-- View 02: 历史记录 -->
+      <section class="view" id="view-history">
+        <div class="section-head">
+          <div>
+            <h2 data-i18n="history.title">下载历史</h2>
+            <p data-i18n="history.desc">历史记录仅保存脱敏 CID 与本地文件路径，绝不记录网关密钥</p>
+          </div>
+          <button class="btn btn-subtle btn-sm" id="clearHistoryBtn" data-i18n="history.clearBtn">清空记录</button>
+        </div>
+
+        <div class="history-list" id="historyList"></div>
+
+        <div class="empty-state hidden" id="emptyHistoryState">
+          <div class="empty-title" data-i18n="history.emptyTitle">暂无已完成下载</div>
+          <div class="empty-sub" data-i18n="history.emptySub">下载完成后会自动归档到这里，方便随时定位本地文件</div>
+        </div>
+      </section>
+
+      <!-- View 03: 网关与安全 -->
+      <section class="view" id="view-gateways">
+        <div class="section-head">
+          <div>
+            <h2 data-i18n="gw.title">网关与安全保险箱</h2>
+            <p data-i18n="gw.desc">Windows DPAPI 当前用户绑定加密 · HTTP 请求头鉴权 · 跨源重定向拦截</p>
+          </div>
+          <div class="section-actions">
+            <button class="btn btn-subtle btn-sm" id="exportDiagBtn" data-i18n="gw.exportDiag" data-i18n-title="gw.exportDiagTitle" title="导出脱敏日志、配置与环境版本用于排错">导出诊断包</button>
+            <button class="btn btn-accent btn-sm" id="addGatewayBtn" data-i18n="gw.addBtn">+ 新增网关</button>
+          </div>
+        </div>
+
+        <div class="gateway-grid">
+          <div class="gateway-side">
+            <div class="gateway-list" id="gatewayList"></div>
+            <div class="sec-summary">
+              <div class="sec-item"><span class="sec-dot"></span><span data-i18n="gw.sec1">DPAPI CurrentUser 账户级静态加密</span></div>
+              <div class="sec-item"><span class="sec-dot"></span><span data-i18n="gw.sec2">默认 Header 鉴权 · URL 零密钥泄露</span></div>
+              <div class="sec-item"><span class="sec-dot"></span><span data-i18n="gw.sec3">日志与诊断包全链路自动 Scrub 脱敏</span></div>
+            </div>
+            <div class="pref-card">
+              <div class="pref-card-label" data-i18n="gw.langLabel">界面语言 / Language</div>
+              <div class="lang-segment" role="group" aria-label="Language">
+                <button type="button" class="lang-seg-btn" data-lang-set="zh">简体中文</button>
+                <button type="button" class="lang-seg-btn" data-lang-set="en">English</button>
+              </div>
+            </div>
+          </div>
+
+          <form class="gateway-form" id="gatewayForm">
+            <input type="hidden" id="gwId" />
+
+            <div class="import-link-row">
+              <div class="import-link-head">
+                <span class="import-kicker" data-i18n-html="gw.importKickerHtml">✨ 手里只有一条带 <code>?pinataGatewayToken=</code> 的完整链接？</span>
+                <button type="button" class="text-action" id="toggleImportLinkBtn" data-i18n="gw.importToggle">从完整链接自动拆分填入</button>
+              </div>
+              <div class="import-link-bar hidden" id="importLinkBar">
+                <input id="importLinkInput" type="text" data-i18n-placeholder="gw.importPlaceholder" placeholder="粘贴如 https://xxx.mypinata.cloud/ipfs/bafy...?pinataGatewayToken=..." />
+                <button type="button" class="btn btn-subtle btn-sm" id="applyImportLinkBtn" data-i18n="gw.importApply">解析填入</button>
+              </div>
+            </div>
+
+            <div class="form-two-col">
+              <div class="form-field">
+                <label for="gwName" data-i18n="gw.nameLabel">网关名称</label>
+                <input id="gwName" type="text" data-i18n-placeholder="gw.namePlaceholder" placeholder="例如：Pinata 专属网关" required />
+              </div>
+
+              <div class="form-field">
+                <label for="gwAuthMode" data-i18n="gw.authLabel">鉴权协议</label>
+                <select id="gwAuthMode">
+                  <option value="PinataHeader" data-i18n="gw.authPinata">Pinata Header（推荐 · x-pinata-gateway-token）</option>
+                  <option value="BearerHeader" data-i18n="gw.authBearer">Bearer Token（Authorization: Bearer）</option>
+                  <option value="CustomHeader" data-i18n="gw.authCustom">自定义 HTTP Header</option>
+                  <option value="None" data-i18n="gw.authNone">公开网关（无需密钥）</option>
+                  <option value="PinataQueryLegacy" data-i18n="gw.authLegacy">旧版 Query 参数（兼容模式 · 不推荐）</option>
+                </select>
+              </div>
+            </div>
+
+            <div class="form-field hidden" id="customHeaderWrap">
+              <label for="gwCustomHeader" data-i18n="gw.customHeaderLabel">Header 键名</label>
+              <input id="gwCustomHeader" type="text" placeholder="x-api-key" />
+            </div>
+
+            <div class="form-field">
+              <label for="gwUrl" data-i18n="gw.urlLabel">专属网关域名（Base URL）</label>
+              <input id="gwUrl" type="text" placeholder="https://your-gateway.mypinata.cloud" required />
+            </div>
+
+            <div class="form-field" id="tokenRow">
+              <div class="label-between">
+                <label for="gwToken" data-i18n="gw.tokenLabel">Gateway Token / 密钥</label>
+                <span class="token-state" id="tokenStateBadge" data-i18n="gw.tokenUnset">未配置密钥</span>
+              </div>
+              <input
+                id="gwToken"
+                type="password"
+                autocomplete="off"
+                data-i18n-placeholder="gw.tokenPlaceholder"
+                placeholder="输入新的网关密钥（已加密保存且无需修改请留空）"
+              />
+              <div class="warn-tip hidden" id="queryWarnTip" data-i18n="gw.queryWarn">
+                注意：Query 参数模式会将密钥附带在 URL 中，仅在网关不支持请求头鉴权时临时调试使用。
+              </div>
+            </div>
+
+            <div class="form-two-col">
+              <div class="form-field">
+                <div class="label-between">
+                  <label for="workersRange" data-i18n="gw.workersLabel">大文件分段并发线程数</label>
+                  <span class="mono-val" id="workersValue">8 THREADS</span>
+                </div>
+                <input id="workersRange" type="range" min="1" max="16" value="8" />
+              </div>
+
+              <div class="form-field">
+                <div class="label-between">
+                  <label for="speedRange" data-i18n="gw.speedLabel">全局最大下载速度</label>
+                  <span class="mono-val" id="speedValue">不限速</span>
+                </div>
+                <input id="speedRange" type="range" class="speed-range" min="0" max="50" step="0.5" value="0" />
+              </div>
+            </div>
+
+            <div class="form-actions">
+              <div class="actions-left">
+                <button type="button" class="btn btn-subtle" id="testGatewayBtn" data-i18n="gw.testBtn">测试连通性</button>
+                <button type="button" class="btn btn-danger-outline hidden" id="deleteGatewayBtn" data-i18n="gw.deleteBtn">删除</button>
+              </div>
+              <button type="submit" class="btn btn-accent" id="saveGatewayBtn" data-i18n="gw.saveBtn">保存并加密</button>
+            </div>
+
+            <div class="test-result hidden" id="testResultBox"></div>
+          </form>
+        </div>
+      </section>
+    </main>
+
+    <!-- 底部原生全局状态栏（无需切页即可调限速、换目录、看网关状态） -->
+    <footer class="statusbar">
+      <div class="status-left">
+        <button class="status-chip" id="headerGatewayPill" data-i18n-title="status.gwTitle" title="点击管理专属网关与密钥">
+          <span class="status-dot" id="headerGatewayDot"></span>
+          <span id="headerGatewayText">未配置网关</span>
+        </button>
+        <span class="status-sep hide-narrow"></span>
+        <button class="status-chip hide-narrow" id="pickDirBtn" title="点击更改默认下载目录">
+          <span class="dir-chip-text" id="downloadDirText">📁 —</span>
+        </button>
+      </div>
+
+      <div class="status-right">
+        <div class="speed-pop-anchor">
+          <button class="status-chip accent" id="speedPopBtn" data-i18n-title="status.speedTitle" title="点击随时调节全局下载限速">
+            <span data-i18n="status.speedPrefix">⚡ 限速：</span>
+            <strong id="statusLimitLabel">不限速</strong>
+          </button>
+          <div class="speed-popover hidden" id="speedPopover">
+            <div class="pop-head">
+              <span data-i18n="status.popTitle">全局下载限速</span>
+              <strong id="popLimitVal">不限速</strong>
+            </div>
+            <input id="quickSpeedRange" type="range" min="0" max="50" step="0.5" value="0" />
+            <div class="pop-presets">
+              <button type="button" data-spd="0" data-i18n="tele.unlimited">不限速</button>
+              <button type="button" data-spd="1">1 MB/s</button>
+              <button type="button" data-spd="5">5 MB/s</button>
+              <button type="button" data-spd="10">10 MB/s</button>
+            </div>
+          </div>
+        </div>
+        <span class="status-sep hide-narrow"></span>
+        <span class="status-mono hide-narrow" data-i18n="status.trayHint">下载中关窗进托盘</span>
+      </div>
+    </footer>
+  </div>
+
+  <div class="toast-host" id="toastHost"></div>
+
+  <!-- 8 向透明缩放感应边（配合 Win32 WM_SYSCOMMAND 实现 WebView2 无边框窗口原生拉伸） -->
+  <div class="resize-handles" id="resizeHandles" aria-hidden="true">
+    <div class="rh rh-n" data-resize="n"></div>
+    <div class="rh rh-s" data-resize="s"></div>
+    <div class="rh rh-w" data-resize="w"></div>
+    <div class="rh rh-e" data-resize="e"></div>
+    <div class="rh rh-nw" data-resize="nw"></div>
+    <div class="rh rh-ne" data-resize="ne"></div>
+    <div class="rh rh-sw" data-resize="sw"></div>
+    <div class="rh rh-se" data-resize="se"></div>
+  </div>
+
+  <script src="i18n.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>
