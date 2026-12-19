@@ -89,9 +89,10 @@ begin
 end;
 
 function IsDotNet8DesktopRuntimeInstalled(): Boolean;
-const
-  SharedFxKey = 'SOFTWARE\dotnet\Setup\InstalledVersions\x64\sharedfx\Microsoft.WindowsDesktop.App';
+var
+  SharedFxKey: String;
 begin
+  SharedFxKey := 'SOFTWARE\dotnet\Setup\InstalledVersions\x64\sharedfx\Microsoft.WindowsDesktop.App';
   Result := HasDotNet8InKey(HKLM64, SharedFxKey) or HasDotNet8InKey(HKLM, SharedFxKey);
 end;
 
