@@ -35,7 +35,8 @@ public sealed partial class DownloadEngine : IDisposable
     private const int MaxSameOriginRedirects = 5;
     private const int MaxSegmentRetries = 4;
     private const int MaxSingleStreamRetries = 4;
-    private const long MetadataFlushStepBytes = 512L * 1024;        // Persist progress every 512 KB
+    private const long MetadataFlushStepBytes = 16L * 1024 * 1024;  // Flush & persist checkpoint every 16 MB or 3s
+    private static readonly TimeSpan MetadataFlushInterval = TimeSpan.FromSeconds(3);
     private static readonly TimeSpan RotateDebounceInterval = TimeSpan.FromSeconds(2);
     private static readonly TimeSpan RetiredClientDisposeDelay = TimeSpan.FromMinutes(2);
 
@@ -64,9 +65,10 @@ public sealed partial class DownloadEngine : IDisposable
     private readonly object _httpLock = new();
     private readonly List<HttpClient> _retiredClients = new();
     private readonly ConcurrentDictionary<string, ManagedTask> _tasks = new();
-    // 网关级 429 自适应并发缩容表：gatewayId -> (当前并发上限, 冷却截止时间戳)
-    private readonly ConcurrentDictionary<string, (int Cap, long ExpiresAtTicks)> _gatewayWorkerCaps = new();
+    // 网关级 429 自适应并发缩容表：gatewayId -> (当前并发上限, 冷却截止时间戳, 上次减半时间戳)
+    private readonly ConcurrentDictionary<string, (int Cap, long ExpiresAtTicks, long LastReducedAtTicks)> _gatewayWorkerCaps = new();
     private static readonly TimeSpan RateLimitCooldown = TimeSpan.FromMinutes(2);
+    private static readonly TimeSpan RateLimitReduceDebounce = TimeSpan.FromSeconds(5);
 
     private HttpClient _http;
     private IpnsResolver _ipnsResolver;
@@ -124,23 +126,91 @@ public sealed partial class DownloadEngine : IDisposable
         return clamped;
     }
 
-    internal int RecordGatewayRateLimit(string? gatewayId, int currentWorkers)
+    internal int RecordGatewayRateLimit(string? gatewayId, int currentWorkers, long? nowTicksOverride = null)
     {
         if (string.IsNullOrWhiteSpace(gatewayId)) return Math.Max(1, currentWorkers / 2);
-        var now = DateTimeOffset.UtcNow.UtcTicks;
+        var now = nowTicksOverride ?? DateTimeOffset.UtcNow.UtcTicks;
         var expires = now + RateLimitCooldown.Ticks;
+        var reduced = false;
         var updated = _gatewayWorkerCaps.AddOrUpdate(
             gatewayId,
-            _ => (Math.Max(1, Math.Max(1, currentWorkers) / 2), expires),
+            _ =>
+            {
+                reduced = true;
+                return (Math.Max(1, Math.Max(1, currentWorkers) / 2), expires, now);
+            },
             (_, existing) =>
             {
-                var baseCap = now < existing.ExpiresAtTicks
+                var withinCooldown = now < existing.ExpiresAtTicks;
+                // Debounce concurrent 429 bursts from sibling segments: halve at most once per 5s window.
+                if (withinCooldown && (now - existing.LastReducedAtTicks) < RateLimitReduceDebounce.Ticks)
+                {
+                    return (existing.Cap, expires, existing.LastReducedAtTicks);
+                }
+                reduced = true;
+                var baseCap = withinCooldown
                     ? Math.Min(existing.Cap, Math.Max(1, currentWorkers))
                     : Math.Max(1, currentWorkers);
-                return (Math.Max(1, baseCap / 2), expires);
+                return (Math.Max(1, baseCap / 2), expires, now);
             });
-        _logger?.Warn("RateLimit", $"网关 {gatewayId} 返回 HTTP 429，自动将并发分段上限降至 {updated.Cap}（冷却 120s）");
+        if (reduced)
+            _logger?.Warn("RateLimit", $"网关 {gatewayId} 返回 HTTP 429，自动将并发分段上限降至 {updated.Cap}（冷却 120s）");
         return updated.Cap;
+    }
+
+    /// <summary>
+    /// Lightweight dynamic concurrency gate so an adaptive HTTP 429 cap reduction
+    /// immediately throttles in-flight segment retries within the same active task.
+    /// </summary>
+    internal sealed class DynamicConcurrencyGate
+    {
+        private readonly Func<int> _getLimit;
+        private readonly object _lock = new();
+        private readonly Queue<TaskCompletionSource> _waiters = new();
+        private int _inFlight;
+
+        public DynamicConcurrencyGate(Func<int> getLimit) => _getLimit = getLimit;
+
+        public async Task AcquireAsync(CancellationToken ct)
+        {
+            while (true)
+            {
+                TaskCompletionSource? waiter = null;
+                lock (_lock)
+                {
+                    var limit = Math.Max(1, _getLimit());
+                    if (_inFlight < limit)
+                    {
+                        _inFlight++;
+                        return;
+                    }
+                    waiter = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                    _waiters.Enqueue(waiter);
+                }
+
+                using var reg = ct.Register(() => waiter.TrySetCanceled(ct));
+                await waiter.Task.ConfigureAwait(false);
+            }
+        }
+
+        public void Release()
+        {
+            List<TaskCompletionSource>? toWake = null;
+            lock (_lock)
+            {
+                if (_inFlight > 0) _inFlight--;
+                var limit = Math.Max(1, _getLimit());
+                while (_inFlight < limit && _waiters.Count > 0)
+                {
+                    toWake ??= new List<TaskCompletionSource>();
+                    toWake.Add(_waiters.Dequeue());
+                }
+            }
+            if (toWake is not null)
+            {
+                foreach (var w in toWake) w.TrySetResult();
+            }
+        }
     }
 
     public DownloadEngine(

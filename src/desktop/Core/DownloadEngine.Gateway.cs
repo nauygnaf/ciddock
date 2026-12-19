@@ -59,7 +59,8 @@ public sealed partial class DownloadEngine
                 using var resp = await SendWithSameOriginRedirectsAsync(
                     uri => BuildRequest(HttpMethod.Head, uri, snap, null),
                     probeUri,
-                    timeoutCts.Token);
+                    timeoutCts.Token,
+                    allowAnonymousCrossOrigin: true);
                 sw.Stop();
                 var code = (int)resp.StatusCode;
                 var ok = code is >= 200 and < 400;
@@ -146,7 +147,8 @@ public sealed partial class DownloadEngine
             using var resp = await SendWithSameOriginRedirectsAsync(
                 uri => BuildRequest(HttpMethod.Head, uri, probeSnapshot, token),
                 probeUri,
-                timeoutCts.Token);
+                timeoutCts.Token,
+                allowAnonymousCrossOrigin: mode == AuthMode.None);
             sw.Stop();
             var code = (int)resp.StatusCode;
 
@@ -234,7 +236,8 @@ public sealed partial class DownloadEngine
                 using var resp = await SendWithSameOriginRedirectsAsync(
                     uri => BuildRequest(HttpMethod.Head, uri, gw, token),
                     targetUri,
-                    ct);
+                    ct,
+                    allowAnonymousCrossOrigin: gw.AuthMode == AuthMode.None);
 
                 if (!resp.IsSuccessStatusCode)
                 {
@@ -312,10 +315,23 @@ public sealed partial class DownloadEngine
         return uri;
     }
 
+    internal static bool IsSafeAnonymousRedirect(Uri from, Uri to)
+    {
+        if (IsSameOrigin(from, to)) return true;
+        // Never allow HTTPS -> HTTP downgrade even for anonymous public gateways.
+        if (string.Equals(from.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase) &&
+            !string.Equals(to.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+        return to.Scheme == Uri.UriSchemeHttps || to.Scheme == Uri.UriSchemeHttp;
+    }
+
     private async Task<HttpResponseMessage> SendWithSameOriginRedirectsAsync(
         Func<Uri, HttpRequestMessage> requestFactory,
         Uri initialUri,
-        CancellationToken ct)
+        CancellationToken ct,
+        bool allowAnonymousCrossOrigin = false)
     {
         var currentUri = initialUri;
         var client = GetHttpClient();
@@ -336,7 +352,10 @@ public sealed partial class DownloadEngine
                 throw new InvalidOperationException($"同源重定向次数超过上限（{MaxSameOriginRedirects} 次）");
 
             var nextUri = location.IsAbsoluteUri ? location : new Uri(currentUri, location);
-            if (!IsSameOrigin(currentUri, nextUri))
+            var allowed = allowAnonymousCrossOrigin
+                ? IsSafeAnonymousRedirect(currentUri, nextUri)
+                : IsSameOrigin(currentUri, nextUri);
+            if (!allowed)
             {
                 _logger?.Warn("Security", $"拦截跨源重定向：{currentUri.GetLeftPart(UriPartial.Authority)} -> {nextUri.GetLeftPart(UriPartial.Authority)}");
                 throw new CrossOriginRedirectException(

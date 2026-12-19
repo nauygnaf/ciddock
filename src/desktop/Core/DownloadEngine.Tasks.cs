@@ -391,7 +391,11 @@ public sealed partial class DownloadEngine
             string finalPath;
             long finalSize;
 
-            var maxWorkers = GetEffectiveMaxWorkers(gw.Id, managed.ParallelWorkers);
+            // Public gateways enforce aggressive rate limits: cap default concurrency to 2 segments.
+            var requestedWorkers = gw.AuthMode == AuthMode.None
+                ? Math.Min(managed.ParallelWorkers, 2)
+                : managed.ParallelWorkers;
+            var maxWorkers = GetEffectiveMaxWorkers(gw.Id, requestedWorkers);
             var canParallel = probe.AcceptsRanges && probe.ContentLength >= _parallelMinBytes && maxWorkers > 1;
 
             if (canParallel)

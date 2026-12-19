@@ -11,8 +11,10 @@ describe('declarativeNetRequest gateway auth rule', () => {
     expect(rule.id).toBe(GATEWAY_DNR_RULE_ID);
     expect(rule.condition.requestDomains).toEqual(['my-gw.mypinata.cloud']);
     expect(rule.condition.urlFilter).toBe('|https://my-gw.mypinata.cloud/ipfs/');
-    // Must not attach to xmlhttprequest so anonymous probe fetches remain unauthenticated
-    expect(rule.condition.resourceTypes).toEqual(['main_frame', 'other']);
+    // Must apply ONLY to non-tab download requests (tabIds:[-1], resourceTypes:['other']),
+    // never to page navigations (main_frame) or fetch() probes (xmlhttprequest).
+    expect(rule.condition.tabIds).toEqual([-1]);
+    expect(rule.condition.resourceTypes).toEqual(['other']);
     expect(rule.action.type).toBe('modifyHeaders');
     expect(rule.action.requestHeaders).toEqual([
       { header: 'x-pinata-gateway-token', operation: 'set', value: 'secret-demo-token' }

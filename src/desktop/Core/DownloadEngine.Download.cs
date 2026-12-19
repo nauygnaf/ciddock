@@ -65,7 +65,8 @@ public sealed partial class DownloadEngine
                             return req;
                         },
                         initialUri,
-                        ct);
+                        ct,
+                        allowAnonymousCrossOrigin: gw.AuthMode == AuthMode.None);
 
                     if (!resp.IsSuccessStatusCode)
                     {
@@ -160,6 +161,7 @@ public sealed partial class DownloadEngine
 
                     long received = existingLen;
                     long lastSavedBytes = existingLen;
+                    var lastFlushSw = Stopwatch.StartNew();
                     tracker.Reset(existingLen);
 
                     await using (var netStream = await resp.Content.ReadAsStreamAsync(ct))
@@ -186,13 +188,15 @@ public sealed partial class DownloadEngine
                             await fs.WriteAsync(buffer.AsMemory(0, read), ct);
                             received += read;
 
-                            if (received - lastSavedBytes >= MetadataFlushStepBytes)
+                            if (received - lastSavedBytes >= MetadataFlushStepBytes ||
+                                (received > lastSavedBytes && lastFlushSw.Elapsed >= MetadataFlushInterval))
                             {
-                                // Flush buffered data to disk BEFORE persisting .part.json checkpoint
-                                // so a power loss never leaves metadata ahead of on-disk bytes.
+                                // Throttled disk flush (every >=16 MB or >=3s) before persisting checkpoint
+                                // avoids HDD/USB stalls while preventing metadata from running ahead of disk.
                                 await fs.FlushAsync(ct);
                                 fs.Flush(flushToDisk: true);
                                 lastSavedBytes = received;
+                                lastFlushSw.Restart();
                                 meta.ReceivedBytes = received;
                                 meta.UpdatedAt = DateTimeOffset.UtcNow;
                                 SavePartMetadata(meta);

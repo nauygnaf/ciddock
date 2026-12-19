@@ -89,22 +89,50 @@ public sealed partial class DownloadEngine
 
         long received = meta.ReceivedBytes;
         long lastSavedReceived = received;
+        var lastFlushTick = Environment.TickCount64;
         var metaLock = new object();
+        var flushing = 0;
 
         void PersistProgress(SafeFileHandle? handleToFlush, bool force = false)
         {
-            lock (metaLock)
+            if (!File.Exists(partPath)) return;
+
+            var cur = Interlocked.Read(ref received);
+            var elapsedMs = Environment.TickCount64 - Interlocked.Read(ref lastFlushTick);
+            if (!force)
             {
-                var cur = Interlocked.Read(ref received);
-                if (!force && cur - lastSavedReceived < MetadataFlushStepBytes) return;
+                var bytesDue = (cur - Interlocked.Read(ref lastSavedReceived)) >= MetadataFlushStepBytes;
+                var timeDue = cur > Interlocked.Read(ref lastSavedReceived) && elapsedMs >= (long)MetadataFlushInterval.TotalMilliseconds;
+                if (!bytesDue && !timeDue) return;
+                // Only one worker flushes at a time; sibling workers keep writing without stalling on lock.
+                if (Interlocked.CompareExchange(ref flushing, 1, 0) != 0) return;
+            }
+            else
+            {
+                Interlocked.Exchange(ref flushing, 1);
+            }
+
+            try
+            {
                 if (handleToFlush is { IsInvalid: false, IsClosed: false })
                 {
                     try { RandomAccess.FlushToDisk(handleToFlush); } catch { }
                 }
-                lastSavedReceived = cur;
-                meta.ReceivedBytes = cur;
-                meta.UpdatedAt = DateTimeOffset.UtcNow;
-                SavePartMetadata(meta);
+
+                lock (metaLock)
+                {
+                    if (!File.Exists(partPath)) return;
+                    var latest = Interlocked.Read(ref received);
+                    Interlocked.Exchange(ref lastSavedReceived, latest);
+                    Interlocked.Exchange(ref lastFlushTick, Environment.TickCount64);
+                    meta.ReceivedBytes = latest;
+                    meta.UpdatedAt = DateTimeOffset.UtcNow;
+                    SavePartMetadata(meta);
+                }
+            }
+            finally
+            {
+                Interlocked.Exchange(ref flushing, 0);
             }
         }
 
@@ -131,6 +159,12 @@ public sealed partial class DownloadEngine
                 pre.SetLength(totalSize);
             }
 
+            var gate = new DynamicConcurrencyGate(() =>
+            {
+                var baseCap = gw.AuthMode == AuthMode.None ? Math.Min(maxWorkers, 2) : maxWorkers;
+                return Math.Min(segments.Count, GetEffectiveMaxWorkers(gw.Id, baseCap));
+            });
+
             // Single SafeFileHandle shared across all workers via thread-safe RandomAccess.WriteAsync.
             using (var fileHandle = File.OpenHandle(
                 partPath,
@@ -147,7 +181,7 @@ public sealed partial class DownloadEngine
                     {
                         await DownloadSegmentAsync(
                             gw, token, cid, managed.SubPath, fileHandle, seg, totalSize,
-                            segments.Count, meta.ETag, meta.LastModified,
+                            segments.Count, gate, meta.ETag, meta.LastModified,
                             bytesRead =>
                             {
                                 var nowTotal = Interlocked.Add(ref received, bytesRead);
@@ -179,6 +213,13 @@ public sealed partial class DownloadEngine
             TryDelete(GetMetaPath(targetPath));
             return (finalPath, totalSize);
         }
+        catch (IntegrityVerificationException)
+        {
+            // VerifyRawBlockIfApplicable already deleted the tainted .part and .part.json;
+            // NEVER re-write an orphaned .part.json checkpoint here.
+            linkedCts.Cancel();
+            throw;
+        }
         catch
         {
             linkedCts.Cancel();
@@ -206,6 +247,7 @@ public sealed partial class DownloadEngine
         SegmentProgress seg,
         long totalSize,
         int activeSegmentCount,
+        DynamicConcurrencyGate gate,
         string? etag,
         string? lastModified,
         Action<int> onBytes,
@@ -217,6 +259,8 @@ public sealed partial class DownloadEngine
         while (seg.Current <= seg.End)
         {
             ct.ThrowIfCancellationRequested();
+            TimeSpan? retryDelay = null;
+            await gate.AcquireAsync(ct);
             try
             {
                 var rangeStart = seg.Current;
@@ -229,7 +273,8 @@ public sealed partial class DownloadEngine
                         return req;
                     },
                     initialUri,
-                    ct);
+                    ct,
+                    allowAnonymousCrossOrigin: gw.AuthMode == AuthMode.None);
 
                 if (resp.StatusCode != HttpStatusCode.PartialContent)
                 {
@@ -249,33 +294,37 @@ public sealed partial class DownloadEngine
                     if (attempts < MaxSegmentRetries)
                     {
                         attempts++;
-                        await DelayScaledAsync(decision.Delay, ct);
-                        continue;
+                        retryDelay = decision.Delay;
                     }
-                    throw new HttpRequestException($"HTTP {(int)resp.StatusCode}", null, resp.StatusCode);
+                    else
+                    {
+                        throw new HttpRequestException($"HTTP {(int)resp.StatusCode}", null, resp.StatusCode);
+                    }
                 }
-
-                var actualEnd = ValidateContentRange(resp.Content.Headers.ContentRange, rangeStart, seg.End, totalSize);
-
-                await using var netStream = await resp.Content.ReadAsStreamAsync(ct);
-                var buffer = new byte[ChunkBufferBytes];
-
-                while (seg.Current <= actualEnd)
+                else
                 {
-                    ct.ThrowIfCancellationRequested();
-                    var chunkCap = ComputeReadChunkSize(buffer.Length);
-                    var remaining = (int)Math.Min(chunkCap, actualEnd - seg.Current + 1);
-                    var read = await ReadWithStallTimeoutAsync(netStream, buffer.AsMemory(0, remaining), ct);
-                    if (read == 0)
-                        throw new IOException("Premature EOF during range segment");
+                    var actualEnd = ValidateContentRange(resp.Content.Headers.ContentRange, rangeStart, seg.End, totalSize);
 
-                    // 全局限速：所有分段 worker 共用同一个令牌桶实例。
-                    await _limiter.AcquireAsync(read, ct);
+                    await using var netStream = await resp.Content.ReadAsStreamAsync(ct);
+                    var buffer = new byte[ChunkBufferBytes];
 
-                    // Thread-safe positioned write using single shared SafeFileHandle.
-                    await RandomAccess.WriteAsync(fileHandle, buffer.AsMemory(0, read), seg.Current, ct);
-                    seg.Current += read;
-                    onBytes(read);
+                    while (seg.Current <= actualEnd)
+                    {
+                        ct.ThrowIfCancellationRequested();
+                        var chunkCap = ComputeReadChunkSize(buffer.Length);
+                        var remaining = (int)Math.Min(chunkCap, actualEnd - seg.Current + 1);
+                        var read = await ReadWithStallTimeoutAsync(netStream, buffer.AsMemory(0, remaining), ct);
+                        if (read == 0)
+                            throw new IOException("Premature EOF during range segment");
+
+                        // 全局限速：所有分段 worker 共用同一个令牌桶实例。
+                        await _limiter.AcquireAsync(read, ct);
+
+                        // Thread-safe positioned write using single shared SafeFileHandle.
+                        await RandomAccess.WriteAsync(fileHandle, buffer.AsMemory(0, read), seg.Current, ct);
+                        seg.Current += read;
+                        onBytes(read);
+                    }
                 }
             }
             catch (CrossOriginRedirectException)
@@ -293,8 +342,16 @@ public sealed partial class DownloadEngine
                     throw;
                 // Content-Range mismatch or transient segment error -> retry with backoff, then fallback to single stream.
                 attempts++;
-                var delay = decision.ShouldRetry ? decision.Delay : RetryPolicy.ComputeBackoffWithJitter(attempts);
-                await DelayScaledAsync(delay, ct);
+                retryDelay = decision.ShouldRetry ? decision.Delay : RetryPolicy.ComputeBackoffWithJitter(attempts);
+            }
+            finally
+            {
+                gate.Release();
+            }
+
+            if (retryDelay.HasValue)
+            {
+                await DelayScaledAsync(retryDelay.Value, ct);
             }
         }
     }

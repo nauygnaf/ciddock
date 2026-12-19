@@ -11,7 +11,7 @@
     <ApplicationIcon>Assets\app.ico</ApplicationIcon>
     <AssemblyName>CidDock</AssemblyName>
     <RootNamespace>CidDock</RootNamespace>
-    <Version>0.3.0</Version>
+    <Version>0.3.1</Version>
     <Product>CidDock</Product>
     <Description>Lightweight, secure IPFS dedicated gateway downloader</Description>
   </PropertyGroup>

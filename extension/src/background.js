@@ -25,12 +25,17 @@ import {
 import { CidDockError, ERROR_CODES, isSecurityOrAuthError } from './errors.js';
 
 export const GATEWAY_DNR_RULE_ID = 9001;
-const activeDownloadIds = new Set();
 
 /**
- * Builds a narrow declarativeNetRequest session rule scoped strictly to the configured
- * gateway hostname + /ipfs/ prefix so Chromium NEVER leaks custom auth headers on
- * cross-origin 3xx redirects during chrome.downloads.download().
+ * Builds a minimal-scope declarativeNetRequest session rule scoped strictly to:
+ *  - configured gateway hostname (`requestDomains: [gwHost]`)
+ *  - `/ipfs/` path prefix (`urlFilter: |<origin>/ipfs/`)
+ *  - non-tab requests (`tabIds: [-1]`) and `resourceTypes: ['other']`
+ *
+ * Removing `main_frame` and pinning `tabIds: [-1]` guarantees:
+ *  1) Arbitrary web pages navigating to the user's gateway NEVER receive the auth token.
+ *  2) Service-worker `fetch()` probes (`xmlhttprequest`) are unaffected.
+ *  3) Cross-origin 3xx redirects during `chrome.downloads.download()` never carry the token.
  */
 export function buildGatewayDnrRule(baseUrl, headers) {
   if (!baseUrl || !Array.isArray(headers) || headers.length === 0) return null;
@@ -51,9 +56,25 @@ export function buildGatewayDnrRule(baseUrl, headers) {
     condition: {
       urlFilter: `|${gwOrigin}/ipfs/`,
       requestDomains: [gwHost],
-      resourceTypes: ['main_frame', 'other']
+      tabIds: [-1],
+      resourceTypes: ['other']
     }
   };
+}
+
+async function hasActiveExtensionDownloads() {
+  if (typeof chrome === 'undefined' || !chrome.downloads?.search) return false;
+  try {
+    const active = await chrome.downloads.search({ state: 'in_progress' });
+    return active.some((d) => d.byExtensionId === chrome.runtime.id);
+  } catch {
+    return false;
+  }
+}
+
+async function clearGatewayDnrRuleIfIdle() {
+  if (await hasActiveExtensionDownloads()) return;
+  await clearGatewayDnrRule();
 }
 
 async function clearGatewayDnrRule() {
@@ -79,7 +100,7 @@ async function syncGatewayDnrRule(baseUrl, headers) {
   }
   const rule = buildGatewayDnrRule(baseUrl, headers);
   if (!rule) {
-    await clearGatewayDnrRule();
+    await clearGatewayDnrRuleIfIdle();
     return;
   }
   await chrome.declarativeNetRequest.updateSessionRules({
@@ -88,17 +109,17 @@ async function syncGatewayDnrRule(baseUrl, headers) {
   });
 }
 
+// Resilient to MV3 service-worker suspension (~30s idle): queries chrome.downloads.search()
+// instead of relying on an ephemeral in-memory Set to know when all downloads have ended.
 if (typeof chrome !== 'undefined' && chrome.downloads?.onChanged) {
   chrome.downloads.onChanged.addListener((delta) => {
-    if (!activeDownloadIds.has(delta.id)) return;
     const state = delta.state?.current;
     if (state === 'complete' || state === 'interrupted') {
-      activeDownloadIds.delete(delta.id);
-      if (activeDownloadIds.size === 0) {
-        clearGatewayDnrRule();
-      }
+      void clearGatewayDnrRuleIfIdle();
     }
   });
+  // On service-worker wake-up, clean up any stale rule if no extension downloads remain active.
+  void clearGatewayDnrRuleIfIdle();
 }
 
 const ipnsCache = new Map(); // ipnsKey -> { cid, expiresAt }
@@ -492,7 +513,6 @@ async function downloadCidItem(item) {
     conflictAction: 'uniquify',
     saveAs: false
   });
-  activeDownloadIds.add(downloadId);
   pendingFilenamesById.set(downloadId, { filename, expiresAt });
 
   return { downloadId, filename };
@@ -522,8 +542,8 @@ async function testGatewayConnection(override = null) {
       return verdict;
     }
     // HTTP 404 不能证明鉴权生效：部分网关对未授权请求或探测路径同样返回 404。
-    // 认证模式下补发一次匿名 HEAD，先清除 DNR 会话规则确保探针绝不携带鉴权头。
-    await clearGatewayDnrRule();
+    // 认证模式下补发一次匿名 HEAD：DNR 规则已限定 resourceTypes:['other'] + tabIds:[-1]，
+    // 不会作用于扩展 fetch() (xmlhttprequest)，且不清除规则以免中断正在进行的下载。
     try {
       const anonResp = await fetchSameOrigin(probeUrl, { method: 'HEAD', headers: {}, signal: ctrl.signal });
       return classifyGatewayProbe({

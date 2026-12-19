@@ -341,7 +341,7 @@
               ${subInGroup ? `<span class="folder-tag">/${esc(subInGroup)}</span>` : ''}
               <span class="cid-mono" title="${esc(t.cid)}">${esc(shortCid(t.cid))}</span>
               ${t.activeWorkers > 1 && isRunning ? `<span class="worker-tag">${t.activeWorkers}T RANGE</span>` : ''}
-              ${t.verified && isDone ? `<span class="verified-tag">${esc(I18n.t('task.verifiedTag'))}</span>` : ''}
+              ${t.verified && isDone ? `<span class="verified-tag" title="${esc(I18n.t('task.verifiedTitle'))}">${esc(I18n.t('task.verifiedTag'))}</span>` : ''}
               ${canResume ? `<span class="folder-tag">${esc(I18n.t('task.resumableTag'))}</span>` : ''}
             </div>
           </div>
@@ -980,7 +980,9 @@
         }
         const rows = (res.results || []).map((r) => {
           const isBest = res.fastestId && r.id === res.fastestId;
-          const badge = r.ok ? `${r.latencyMs} ms` : t('gw.benchmarkUnreachable');
+          const badge = r.ok
+            ? `${r.latencyMs} ms`
+            : (r.statusCode === 429 ? t('gw.benchmarkRateLimited') : t('gw.benchmarkUnreachable'));
           return `<div class="bench-row ${isBest ? 'best' : ''} ${r.ok ? '' : 'fail'}">
             <span>${esc(r.name)}</span>
             <strong>${esc(badge)}</strong>

@@ -12,7 +12,7 @@
 ; it is intended for users who already have (or prefer to install) the runtime.
 
 #define MyAppName "CidDock"
-#define MyAppVersion "0.3.0"
+#define MyAppVersion "0.3.1"
 #define MyAppPublisher "CidDock Project"
 #define MyAppExeName "CidDock.exe"
 

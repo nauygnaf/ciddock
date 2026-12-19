@@ -157,7 +157,7 @@ public sealed class CidBlockVerifierTests
     }
 
     [Fact]
-    public void DownloadEngine_RecordGatewayRateLimit_HalvesWorkerCap()
+    public void DownloadEngine_RecordGatewayRateLimit_DebouncesBurstAndStepsDownGradually()
     {
         var rootDir = Path.Combine(Path.GetTempPath(), $"ciddock-rl-{Guid.NewGuid():N}");
         Directory.CreateDirectory(rootDir);
@@ -166,13 +166,20 @@ public sealed class CidBlockVerifierTests
             var store = new SecretStore(Path.Combine(rootDir, "vault.json"));
             using var engine = new DownloadEngine(store, _ => { }, customHandler: new StaticBytesHandler(Array.Empty<byte>()));
 
+            var t0 = DateTimeOffset.UtcNow.UtcTicks;
             Assert.Equal(8, engine.GetEffectiveMaxWorkers("gw1", 8));
-            Assert.Equal(4, engine.RecordGatewayRateLimit("gw1", 8));
+            // First 429 halves 8 -> 4
+            Assert.Equal(4, engine.RecordGatewayRateLimit("gw1", 8, t0));
+            // Sibling segments hitting 429 within the same 5s burst window must NOT collapse to 2 -> 1
+            Assert.Equal(4, engine.RecordGatewayRateLimit("gw1", 8, t0 + TimeSpan.FromSeconds(1).Ticks));
+            Assert.Equal(4, engine.RecordGatewayRateLimit("gw1", 8, t0 + TimeSpan.FromSeconds(3).Ticks));
             Assert.Equal(4, engine.GetEffectiveMaxWorkers("gw1", 8));
-            Assert.Equal(2, engine.RecordGatewayRateLimit("gw1", 8));
+            // Another 429 after the 5s debounce window steps down 4 -> 2
+            Assert.Equal(2, engine.RecordGatewayRateLimit("gw1", 4, t0 + TimeSpan.FromSeconds(6).Ticks));
             Assert.Equal(2, engine.GetEffectiveMaxWorkers("gw1", 8));
-            Assert.Equal(1, engine.RecordGatewayRateLimit("gw1", 2));
-            Assert.Equal(1, engine.RecordGatewayRateLimit("gw1", 1));
+            // Another 429 after another 5s steps down 2 -> 1
+            Assert.Equal(1, engine.RecordGatewayRateLimit("gw1", 2, t0 + TimeSpan.FromSeconds(12).Ticks));
+            Assert.Equal(1, engine.RecordGatewayRateLimit("gw1", 1, t0 + TimeSpan.FromSeconds(18).Ticks));
             // Independent gateway unaffected
             Assert.Equal(8, engine.GetEffectiveMaxWorkers("gw2", 8));
         }

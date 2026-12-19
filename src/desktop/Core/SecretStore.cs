@@ -562,8 +562,8 @@ public sealed class SecretStore
 
     public static IReadOnlyList<(string Id, string Name, string BaseUrl)> BuiltInPublicGateways { get; } = new[]
     {
-        ("public-dweb", "dweb.link (Public)", "https://dweb.link"),
         ("public-ipfs-io", "ipfs.io (Public)", "https://ipfs.io"),
+        ("public-dweb", "dweb.link (Public)", "https://dweb.link"),
         ("public-w3s", "w3s.link (Public)", "https://w3s.link"),
         ("public-4everland", "4everland.io (Public)", "https://4everland.io")
     };
@@ -616,9 +616,9 @@ public sealed class SecretStore
                 CreateDefaultPublicGateway(),
                 new()
                 {
-                    Id = "public-ipfs-io",
-                    Name = "ipfs.io (Public)",
-                    BaseUrl = "https://ipfs.io",
+                    Id = "public-dweb",
+                    Name = "dweb.link (Public)",
+                    BaseUrl = "https://dweb.link",
                     AuthMode = AuthMode.None,
                     CustomHeaderName = "",
                     EncryptedToken = ""
@@ -673,9 +673,9 @@ public sealed class SecretStore
 
     private static GatewayProfile CreateDefaultPublicGateway() => new()
     {
-        Id = "public-dweb",
-        Name = "dweb.link (Public)",
-        BaseUrl = "https://dweb.link",
+        Id = "public-ipfs-io",
+        Name = "ipfs.io (Public)",
+        BaseUrl = "https://ipfs.io",
         AuthMode = AuthMode.None,
         CustomHeaderName = "",
         EncryptedToken = ""

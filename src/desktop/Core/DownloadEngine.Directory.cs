@@ -181,7 +181,8 @@ public sealed partial class DownloadEngine
                 return req;
             },
             uri,
-            ct);
+            ct,
+            allowAnonymousCrossOrigin: gw.AuthMode == AuthMode.None);
 
         if (!resp.IsSuccessStatusCode)
             return null;
